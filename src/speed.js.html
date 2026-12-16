@@ -1,0 +1,382 @@
+<script>
+// hwl - speed reader (RSVP) for one chapter. Port of speed-reader.html (Downloads/speed-reader-spec.md):
+// ORP letter on a fixed point, smart pauses, canvas stage, text box with the moving marker, two fullscreen modes.
+// Differences from the standalone file: the text box shows the chapter (tap a word to jump there), settings are remembered on this device.
+(function () {
+  'use strict';
+  var esc = H.esc;
+  var FONT = 'Tinos, "Times New Roman", Georgia, serif';
+  var SMOOTH = true;
+  var THEMES = { light: { bg: '#ffffff', text: '#15151c', line: 'rgba(40,40,60,0.18)' },
+    dark: { bg: '#0a0b1a', text: '#f2f2f5', line: 'rgba(120,125,160,0.28)' },
+    reading: { bg: '#eee2cc', text: '#32281e', line: 'rgba(50,40,30,0.18)' } };
+  var KEY = 'hwl.sr';
+
+  function appDark() {
+    var t = document.documentElement.getAttribute('data-theme');
+    return t ? t === 'dark' : !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  var P = (function () { var o = {}; try { o = JSON.parse(H.load(KEY) || '{}') || {}; } catch (e) {} return o; })();
+  function def(k, v) { if (P[k] === undefined || P[k] === null || P[k] === '') P[k] = v; }
+  def('wpm', 400); def('size', 100); def('hl', true); def('color', '#e0314b'); def('guides', true); def('smart', true);
+  def('fSize', 100); def('hlColor', '#e0314b'); def('bg', '#3a6ea5'); def('bg2', '#3a6ea5');
+  function saveP() { H.store(KEY, JSON.stringify(P)); }
+
+  var M = null; // mounted reader: { box, words, cv, ctx, stage, text, idx, playing, t0, dur, raf, focus, focus2, opts }
+
+  // ---------- text ----------
+  // Chapter HTML -> plain text with paragraphs.
+  H.speedText = function (html) {
+    var doc = new DOMParser().parseFromString('<div id="x">' + (html || '') + '</div>', 'text/html');
+    var d = doc.getElementById('x');
+    Array.prototype.forEach.call(d.querySelectorAll('img,svg,script,style'), function (n) { n.remove(); });
+    var w = doc.createTreeWalker(d, 4), n; while ((n = w.nextNode())) n.nodeValue = n.nodeValue.replace(/\s+/g, ' ');
+    Array.prototype.forEach.call(d.querySelectorAll('br'), function (b) { b.replaceWith('\n'); });
+    Array.prototype.forEach.call(d.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,blockquote,tr,section,article,header,footer,pre,dd,dt,figcaption'), function (b) { b.insertAdjacentText('beforeend', '\n\n'); });
+    return d.textContent.replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  };
+  H.speedWords = function (text) { var m = String(text || '').match(/\S+/g); return m ? m.length : 0; };
+
+  function orp(word) {
+    var letters = Array.from(word);
+    var start = 0; while (start < letters.length && !/[\p{L}\p{N}]/u.test(letters[start])) start++;
+    var end = letters.length; while (end > start && !/[\p{L}\p{N}]/u.test(letters[end - 1])) end--;
+    var n = end - start;
+    if (n <= 0) return 0;
+    return start + (n === 1 ? 0 : n <= 5 ? 1 : n <= 9 ? 2 : n <= 13 ? 3 : 4);
+  }
+  function isLight(hex) {
+    var h = String(hex).replace('#', ''), r = parseInt(h.substr(0, 2), 16), g = parseInt(h.substr(2, 2), 16), b = parseInt(h.substr(4, 2), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 150;
+  }
+  function custom(bg, a, b) { var l = isLight(bg); return { bg: bg, text: l ? '#000000' : '#ffffff', line: l ? 'rgba(0,0,0,' + a + ')' : 'rgba(255,255,255,' + b + ')' }; }
+  function colors() { return P.theme === 'custom' ? custom(P.bg, 0.18, 0.25) : THEMES[P.theme] || THEMES.light; }
+  function delayFor(w) {
+    var d = 60000 / P.wpm;
+    if (P.smart) {
+      if (/[.!?…]["»”)]*$/.test(w)) d *= 2.2;
+      else if (/[,;:—–-]["»”)]*$/.test(w)) d *= 1.5;
+      if (Array.from(w).length > 9) d *= 1.2;
+    }
+    return d;
+  }
+
+  // ---------- view ----------
+  function buttons() {
+    return '<div class="sr-buttons">' +
+      '<button type="button" class="btn btn-dark sm" data-act="sr-jump" data-v="-10">&minus;10 words</button>' +
+      '<button type="button" class="btn btn-accent sm sr-play" data-act="sr-play">Play</button>' +
+      '<button type="button" class="btn btn-dark sm" data-act="sr-jump" data-v="10">+10 words</button>' +
+      '<button type="button" class="btn btn-dark sm" data-act="sr-restart">Restart</button>' +
+      '<button type="button" class="btn btn-dark sm" data-act="sr-full">Fullscreen</button></div>';
+  }
+  function slider(id, label, min, max, step, val, unit) {
+    return '<div class="sr-ctl"><label for="sr-' + id + '">' + label + ' <span id="sr-' + id + '-v">' + val + unit + '</span></label><div class="sr-slide">' +
+      '<button type="button" class="round" data-act="sr-nudge" data-k="' + id + '" data-v="-1" aria-label="Less">&minus;</button>' +
+      '<input type="range" id="sr-' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '">' +
+      '<button type="button" class="round" data-act="sr-nudge" data-k="' + id + '" data-v="1" aria-label="More">+</button></div></div>';
+  }
+  function themes(id, cur, bg) {
+    return '<div class="sr-themes" id="sr-' + id + '">' + [['light', 'Light'], ['dark', 'Dark'], ['reading', 'Reading']].map(function (t) {
+      return '<button type="button" class="chip" data-act="sr-theme" data-k="' + id + '" data-v="' + t[0] + '" aria-pressed="' + (cur === t[0]) + '">' + t[1] + '</button>';
+    }).join('') + '<label class="chip sr-custom" aria-pressed="' + (cur === 'custom') + '" style="--sw:' + bg + '"><input type="color" id="sr-' + id + '-bg" value="' + bg + '" aria-label="Custom colour"><span>Custom</span></label></div>';
+  }
+  function controls() {
+    return '<div class="sr-controls">' +
+      slider('wpm', 'Speed', 60, 1200, 10, P.wpm, ' wpm') +
+      slider('size', 'Text size', 40, 220, 5, P.size, '%') +
+      '<div class="sr-ctl"><label>Letter highlight</label><div class="sr-row"><label class="sr-chk"><input type="checkbox" id="sr-hl"' + (P.hl ? ' checked' : '') + '> Highlight</label><input type="color" id="sr-color" value="' + P.color + '" aria-label="Letter colour"></div></div>' +
+      '<div class="sr-ctl"><label>Theme</label>' + themes('theme', P.theme, P.bg) + '</div>' +
+      '<div class="sr-ctl"><label>Guide lines</label><label class="sr-chk"><input type="checkbox" id="sr-guides"' + (P.guides ? ' checked' : '') + '> Show lines</label></div>' +
+      '<div class="sr-ctl"><label>Pauses</label><label class="sr-chk"><input type="checkbox" id="sr-smart"' + (P.smart ? ' checked' : '') + '> Longer on periods and commas</label></div>' +
+      '<div class="sr-ctl"><label>Text box theme</label>' + themes('theme2', P.theme2, P.bg2) + '</div>' +
+      slider('fSize', 'Text box size', 70, 200, 5, P.fSize, '%') +
+      '<div class="sr-ctl"><label>Text box highlight</label><div class="sr-row"><input type="color" id="sr-hlColor" value="' + P.hlColor + '" aria-label="Marker colour"></div></div>' +
+      '</div>';
+  }
+
+  // opts: { text, start, onPos(idx, total), onEnd(), endLabel }
+  H.speedMount = function (box, opts) {
+    H.speedDestroy();
+    def('theme', appDark() ? 'dark' : 'light'); def('theme2', P.theme);
+    var text = String(opts.text || ''), words = [], pos = [], re = /\S+/g, m;
+    while ((m = re.exec(text)) !== null) { words.push(m[0]); pos.push(m.index); }
+    var html = '', last = 0;
+    for (var i = 0; i < words.length; i++) { html += esc(text.slice(last, pos[i])) + '<span data-w="' + i + '">' + esc(words[i]) + '</span>'; last = pos[i] + words[i].length; }
+    html += esc(text.slice(last));
+    box.innerHTML = '<div class="spd">' +
+      '<div class="sr-editor" id="sr-ed"><div class="sr-mirror" id="sr-text" aria-hidden="true">' + html + '\n</div>' +
+      '<textarea class="sr-ta" id="sr-ta" readonly spellcheck="false" autocomplete="off" aria-label="Chapter text">' + esc(text) + '</textarea><button type="button" class="sr-exit" data-act="sr-exit2" aria-label="Exit fullscreen">&times;</button></div>' +
+      '<div class="sr-meta"><span id="sr-count">' + H.plural(words.length, 'word', 'words') + '</span><span id="sr-eta"></span></div>' +
+      buttons().replace('data-act="sr-full"', 'data-act="sr-full2"') +
+      '<div class="sr-stage" id="sr-stage"><canvas id="sr-cv"></canvas><button type="button" class="sr-exit" data-act="sr-exit" aria-label="Exit fullscreen">&times;</button></div>' +
+      '<div class="sr-prog" id="sr-prog" role="slider" aria-label="Position in the chapter" aria-valuemin="0" aria-valuemax="100" tabindex="0"><i id="sr-bar"></i></div>' +
+      '<div id="sr-end"></div>' + buttons() + controls() +
+      '<p class="sr-hint">Space = play/pause. Arrow keys = jump 10 words. Tap the bar to seek, or a word in the text to start there. Hold a word to select text.</p></div>';
+    var cv = H.$('sr-cv');
+    M = { box: box, opts: opts, words: words, cv: cv, ctx: cv.getContext('2d'), stage: H.$('sr-stage'), ed: H.$('sr-ed'), tx: H.$('sr-text'), ta: H.$('sr-ta'), pos: pos,
+      idx: Math.max(0, Math.min(words.length - 1, opts.start || 0)), playing: false, t0: 0, dur: 0, raf: null, focus: false, focus2: false, cur: null };
+    bind();
+    applyEditorTheme();
+    loadFont();
+    resize(); refresh();
+    return M;
+  };
+  H.speedDestroy = function () {
+    if (!M) return;
+    stop(true); exitFocus(); exitFocus2();
+    M = null;
+  };
+  H.speedWpm = function () { return P.wpm; };
+  H.speedStop = function () { if (M && M.playing) stop(); };
+  H.speedExitFull = function () { exitFocus(); exitFocus2(); };
+  // Selected text in the text box ('' when nothing is selected).
+  H.speedSelection = function () {
+    // iPhone may select in the read-only box without focusing it, so focus is not required; a selection left behind after a blur is ignored
+    if (!M || (M.taBlur && document.activeElement !== M.ta)) return '';
+    var a = M.ta.selectionStart, b = M.ta.selectionEnd;
+    if (a === b) return '';
+    M.selAt = Date.now();
+    return M.ta.value.slice(a, b).trim();
+  };
+  H.speedPlaying = function () { return !!(M && M.playing); };
+  H.speedIdx = function () { return M ? M.idx : 0; };
+
+  var fontAsked = false;
+  function loadFont() {
+    if (!fontAsked) {
+      fontAsked = true;
+      var l = document.createElement('link'); l.rel = 'stylesheet';
+      l.href = 'https://fonts.googleapis.com/css2?family=Tinos:wght@400;700&display=swap';
+      document.head.appendChild(l);
+    }
+    if (document.fonts && document.fonts.load) document.fonts.load('400 40px Tinos').then(function () { if (M) resize(); }, function () {});
+  }
+
+  function bind() {
+    var on = function (id, ev, fn) { var el = H.$(id); if (el) el.addEventListener(ev, fn); };
+    on('sr-wpm', 'input', function (e) { P.wpm = Number(e.target.value); saveP(); H.$('sr-wpm-v').textContent = P.wpm + ' wpm'; updateEta(); });
+    on('sr-size', 'input', function (e) { P.size = Number(e.target.value); saveP(); H.$('sr-size-v').textContent = P.size + '%'; draw(1); });
+    on('sr-fSize', 'input', function (e) { P.fSize = Number(e.target.value); saveP(); H.$('sr-fSize-v').textContent = P.fSize + '%'; applyEditorTheme(); setTimeout(function () { syncScroll(true); }, 0); });
+    on('sr-hl', 'change', function (e) { P.hl = e.target.checked; saveP(); draw(1); });
+    on('sr-color', 'input', function (e) { P.color = e.target.value; saveP(); draw(1); });
+    on('sr-guides', 'change', function (e) { P.guides = e.target.checked; saveP(); draw(1); });
+    on('sr-smart', 'change', function (e) { P.smart = e.target.checked; saveP(); updateEta(); });
+    on('sr-hlColor', 'input', function (e) { P.hlColor = e.target.value; saveP(); applyEditorTheme(); });
+    on('sr-theme-bg', 'input', function (e) { P.bg = e.target.value; setTheme('theme', 'custom'); });
+    on('sr-theme2-bg', 'input', function (e) { P.bg2 = e.target.value; setTheme('theme2', 'custom'); });
+    on('sr-theme-bg', 'click', function () { setTheme('theme', 'custom'); });
+    on('sr-theme2-bg', 'click', function () { setTheme('theme2', 'custom'); });
+    on('sr-prog', 'click', function (e) {
+      var r = e.currentTarget.getBoundingClientRect();
+      jump(Math.round((e.clientX - r.left) / r.width * (M.words.length - 1)) - M.idx);
+    });
+    M.cv.addEventListener('click', function () { if (M.focus) toggle(); });
+    // The text box is a read-only textarea over the mirror (as in speed-reader.html): native iPhone selection with handles.
+    var ta = M.ta;
+    ta.addEventListener('scroll', function () { M.tx.scrollTop = ta.scrollTop; }, { passive: true });
+    // Tap = go to the tapped word, found by where the finger was (on iPhone the caret of a read-only box is not reliable
+    // and often sits at the very start, which sent the reader back to the first word). A tap that only clears a selection does nothing.
+    ta.addEventListener('click', function (e) {
+      var x = e.clientX, y = e.clientY;
+      setTimeout(function () {
+        if (!M || ta.selectionStart !== ta.selectionEnd || Date.now() - (M.selAt || 0) < 900) return;
+        if (M.focus2) return toggle();
+        var w = wordAt(x, y);
+        if (w >= 0) jump(w - M.idx);
+      }, 0);
+    });
+    ta.addEventListener('blur', function () { if (M) M.taBlur = true; });
+    ['focus', 'touchstart', 'pointerdown', 'select'].forEach(function (ev) { ta.addEventListener(ev, function () { if (M) M.taBlur = false; }); });
+    var selCb = function () { if (!M) return; if (H.speedSelection() && M.playing) stop(); if (M.opts.onSelect) M.opts.onSelect(); };
+    ['select', 'selectionchange', 'keyup', 'pointerup', 'touchend', 'blur'].forEach(function (ev) { ta.addEventListener(ev, function () { setTimeout(selCb, 30); }); });
+  }
+  // index of the word under a point in the text box (lines are searched by height, then the closest word on that line), -1 if none
+  function wordAt(x, y) {
+    var sp = M.tx.querySelectorAll('[data-w]'), lo = 0, hi = sp.length - 1, r;
+    if (!sp.length) return -1;
+    while (lo < hi) { var mid = (lo + hi) >> 1; r = sp[mid].getBoundingClientRect(); if (r.bottom < y) lo = mid + 1; else hi = mid; }
+    r = sp[lo].getBoundingClientRect();
+    if (y < r.top - 6 || y > r.bottom + 6) return -1;
+    var best = lo, bd = Infinity;
+    for (var i = lo; i < sp.length; i++) {
+      var q = sp[i].getBoundingClientRect();
+      if (q.top > r.bottom) break;
+      var d = x < q.left ? q.left - x : x > q.right ? x - q.right : 0;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return bd < 40 ? Number(sp[best].getAttribute('data-w')) : -1;
+  }
+  window.addEventListener('resize', function () { if (M) resize(); });
+  document.addEventListener('fullscreenchange', function () { if (M) setTimeout(resize, 60); });
+
+  function setTheme(k, t) {
+    P[k] = t; saveP();
+    var g = H.$('sr-' + k);
+    if (g) Array.prototype.forEach.call(g.querySelectorAll('[aria-pressed]'), function (b) { b.setAttribute('aria-pressed', String(b.classList.contains('sr-custom') ? t === 'custom' : b.getAttribute('data-v') === t)); });
+    var sw = g && g.querySelector('.sr-custom'); if (sw) sw.style.setProperty('--sw', k === 'theme' ? P.bg : P.bg2);
+    if (k === 'theme') draw(1); else applyEditorTheme();
+  }
+  function applyEditorTheme() {
+    if (!M) return;
+    var C = P.theme2 === 'custom' ? custom(P.bg2, 0.25, 0.3) : THEMES[P.theme2] || THEMES.light;
+    var ed = M.ed;
+    ed.style.setProperty('--fBg', C.bg);
+    ed.style.setProperty('--fInk', C.text);
+    ed.style.setProperty('--fLine', C.line);
+    ed.style.setProperty('--fHl', P.hlColor + (isLight(C.bg) ? '55' : '99'));
+    ed.style.setProperty('--fSize', (15 * P.fSize / 100).toFixed(1) + 'px');
+  }
+
+  function refresh() { draw(1); updateBar(); updateEta(); updateMirror(); updateEnd(); }
+  function updateEta() {
+    if (!M) return;
+    var left = Math.max(0, M.words.length - M.idx), min = left / P.wpm;
+    H.$('sr-eta').textContent = left ? '≈ ' + (min < 1 ? Math.max(1, Math.round(min * 60)) + ' sec' : Math.round(min) + ' min') + ' left' : '';
+  }
+  function updateMirror() {
+    if (M.cur) M.cur.classList.remove('on');
+    M.cur = M.tx.querySelector('[data-w="' + M.idx + '"]');
+    if (M.cur) M.cur.classList.add('on');
+    syncScroll();
+  }
+  function syncScroll(force) {
+    var el = M && M.cur, ta = M && M.ta; if (!el) return;
+    if (!force && ta.selectionStart !== ta.selectionEnd) return;
+    var h = ta.clientHeight, top = el.offsetTop;
+    if (force || top < ta.scrollTop + 8 || top > ta.scrollTop + h - 24) ta.scrollTop = Math.max(0, top - h / 2);
+    M.tx.scrollTop = ta.scrollTop;
+  }
+  function updateBar() {
+    var p = M.words.length > 1 ? M.idx / (M.words.length - 1) * 100 : 0;
+    H.$('sr-bar').style.width = p + '%';
+    H.$('sr-prog').setAttribute('aria-valuenow', Math.round(p));
+  }
+  function updateEnd() {
+    var el = H.$('sr-end'); if (!el) return;
+    var end = !M.playing && M.words.length && M.idx >= M.words.length - 1;
+    el.innerHTML = end && M.opts.endLabel ? '<div class="sr-endbar"><span class="t3">End of the chapter</span><button type="button" class="btn btn-accent" data-act="sr-done">' + esc(M.opts.endLabel) + '</button></div>' : '';
+  }
+
+  function resize() {
+    if (!M) return;
+    var r = M.stage.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    if (!r.width) return;
+    M.cv.width = Math.round(r.width * d); M.cv.height = Math.round(r.height * d);
+    draw(1);
+  }
+  function draw(prog) {
+    if (!M) return;
+    var cv = M.cv, ctx = M.ctx, W = cv.width, Hh = cv.height, C = colors(), textCol = C.text;
+    M.stage.style.color = textCol;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, Hh);
+    var fx = Math.round(W * (W > Hh ? 0.40 : 0.42)), cy = Hh / 2;
+    var base = Math.min(W, Hh) * 0.106 * (P.size / 100);
+    var gap = base * 1.25;
+    if (P.guides) {
+      ctx.strokeStyle = C.line; ctx.lineWidth = Math.max(1, W / 700);
+      ctx.beginPath();
+      ctx.moveTo(0, cy - gap); ctx.lineTo(W, cy - gap);
+      ctx.moveTo(0, cy + gap); ctx.lineTo(W, cy + gap);
+      ctx.moveTo(fx, cy - gap); ctx.lineTo(fx, cy - gap + base * 0.45);
+      ctx.moveTo(fx, cy + gap); ctx.lineTo(fx, cy + gap - base * 0.45);
+      ctx.stroke();
+    }
+    var w = M.words[M.idx]; if (!w) return;
+    var p = prog === undefined ? 1 : prog;
+    var letters = Array.from(w), k = orp(w);
+    var size = base;
+    ctx.textBaseline = 'middle';
+    ctx.font = '400 ' + size + 'px ' + FONT;
+    var pre = letters.slice(0, k).join(''), mid = letters[k] || '', post = letters.slice(k + 1).join('');
+    var preW = ctx.measureText(pre).width, midW = ctx.measureText(mid).width, postW = ctx.measureText(post).width;
+    var scale = Math.min(1, (fx - W * 0.04) / (preW + midW / 2 || 1), (W * 0.96 - fx) / (postW + midW / 2 || 1));
+    if (scale < 1) { size *= scale; ctx.font = '400 ' + size + 'px ' + FONT; preW *= scale; midW *= scale; }
+    var x0 = fx - preW - midW / 2, y = cy + size * 0.04;
+    if (SMOOTH && p < 1) {
+      var e = 1 - Math.pow(1 - p, 3), sc = 0.985 + 0.015 * e;
+      ctx.globalAlpha = 0.8 + 0.2 * e;
+      ctx.save(); ctx.translate(fx, cy); ctx.scale(sc, sc); ctx.translate(-fx, -cy);
+    }
+    ctx.fillStyle = textCol; ctx.fillText(pre, x0, y);
+    ctx.fillStyle = P.hl ? P.color : textCol; ctx.fillText(mid, x0 + preW, y);
+    ctx.fillStyle = textCol; ctx.fillText(post, x0 + preW + midW, y);
+    if (SMOOTH && p < 1) ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function loop() {
+    if (!M || !M.playing) return;
+    var now = performance.now(), fade = Math.min(60, M.dur * 0.3);
+    draw(SMOOTH ? Math.min(1, (now - M.t0) / fade) : 1);
+    if (now - M.t0 >= M.dur) {
+      if (M.idx < M.words.length - 1) { M.idx++; M.t0 = now; M.dur = delayFor(M.words[M.idx]); updateBar(); updateEta(); updateMirror(); report(); }
+      else { stop(); if (M.opts.onEnd) M.opts.onEnd(); return; }
+    }
+    M.raf = requestAnimationFrame(loop);
+  }
+  function play() {
+    if (!M.words.length) return;
+    if (M.idx >= M.words.length - 1) M.idx = 0;
+    M.playing = true; setPlayLabel('Pause');
+    M.t0 = performance.now(); M.dur = delayFor(M.words[M.idx]); refresh();
+    cancelAnimationFrame(M.raf); M.raf = requestAnimationFrame(loop);
+  }
+  function stop(quiet) {
+    if (!M) return;
+    M.playing = false; cancelAnimationFrame(M.raf);
+    if (quiet) return;
+    setPlayLabel('Play'); draw(1); updateEnd(); report();
+  }
+  function toggle() { if (M.playing) stop(); else play(); }
+  function setPlayLabel(t) { Array.prototype.forEach.call(M.box.querySelectorAll('.sr-play'), function (b) { b.textContent = t; }); }
+  function report() { if (M.opts.onPos) M.opts.onPos(M.idx, M.words.length); }
+  function jump(n) {
+    if (!M) return;
+    M.idx = Math.max(0, Math.min(Math.max(0, M.words.length - 1), M.idx + n));
+    M.t0 = performance.now(); M.dur = delayFor(M.words[M.idx] || '');
+    refresh(); report();
+  }
+  function nudge(k, dir) {
+    var el = H.$('sr-' + k); if (!el) return;
+    var step = Number(el.step) * (k === 'wpm' ? 2 : 1);
+    el.value = Math.max(Number(el.min), Math.min(Number(el.max), Number(el.value) + dir * step));
+    el.dispatchEvent(new Event('input'));
+  }
+
+  // fullscreen: CSS does the work, the real one is only tried
+  function tryFull(el) { try { var r = el.requestFullscreen && el.requestFullscreen(); if (r && r.catch) r.catch(function () {}); } catch (e) {} }
+  function leaveFull() { if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) {} } }
+  // On iPhone a fixed block inside the reader's scrolling area stays clipped by it (the header shows through and gets the taps),
+  // so while fullscreen the block is moved to the end of <body> and put back on exit.
+  function lift(el) { if (el._ph) return; el._ph = document.createComment('spd'); el.parentNode.insertBefore(el._ph, el); document.body.appendChild(el); document.body.classList.add('sr-lifted'); }
+  function drop(el) { if (!el._ph) return; if (el._ph.parentNode) el._ph.parentNode.insertBefore(el, el._ph); else el.remove(); el._ph.remove(); el._ph = null; if (!document.querySelector('.sr-editor.focus,.sr-stage.focus')) document.body.classList.remove('sr-lifted'); }
+  function enterFocus() { M.focus = true; lift(M.stage); M.stage.classList.add('focus'); tryFull(M.stage); setTimeout(resize, 60); }
+  function exitFocus() { if (!M || !M.focus) return; M.focus = false; M.stage.classList.remove('focus'); drop(M.stage); leaveFull(); setTimeout(resize, 60); }
+  function enterFocus2() { M.focus2 = true; var top = M.ta.scrollTop; lift(M.ed); M.ed.classList.add('focus'); M.ta.scrollTop = top; M.tx.scrollTop = top; tryFull(M.ed); setTimeout(function () { syncScroll(true); }, 60); }
+  function exitFocus2() { if (!M || !M.focus2) return; M.focus2 = false; M.ed.classList.remove('focus'); drop(M.ed); leaveFull(); setTimeout(function () { syncScroll(true); }, 60); }
+
+  H.act('sr-play', function () { toggle(); });
+  H.act('sr-jump', function (el) { jump(Number(el.getAttribute('data-v'))); });
+  H.act('sr-restart', function () { jump(-M.idx); });
+  H.act('sr-full', function () { enterFocus(); });
+  H.act('sr-full2', function () { enterFocus2(); });
+  H.act('sr-exit', function () { exitFocus(); });
+  H.act('sr-exit2', function () { exitFocus2(); });
+  H.act('sr-nudge', function (el) { nudge(el.getAttribute('data-k'), Number(el.getAttribute('data-v'))); });
+  H.act('sr-theme', function (el) { setTheme(el.getAttribute('data-k'), el.getAttribute('data-v')); });
+
+  // Keys while the speed reader is open. Returns true when the key was used.
+  H.speedKey = function (e) {
+    if (!M) return false;
+    var t = e.target, tag = t && t.tagName;
+    if (tag === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox' || (tag === 'TEXTAREA' && !t.readOnly) || tag === 'SELECT') return false;
+    if (e.code === 'Space') { e.preventDefault(); toggle(); return true; }
+    if (e.code === 'ArrowLeft') { e.preventDefault(); jump(-10); return true; }
+    if (e.code === 'ArrowRight') { e.preventDefault(); jump(10); return true; }
+    if (e.code === 'Escape' && (M.focus || M.focus2)) { exitFocus(); exitFocus2(); return true; }
+    return false;
+  };
+})();
+</script>

@@ -1,0 +1,935 @@
+<script>
+// hwl - client core: state, server calls, navigation, sheets, forms, toasts, lock. Screens register in H.screens.
+(function () {
+  'use strict';
+  var H = window.H = { screens: {}, acts: {}, forms: {} };
+
+  // ---------- icons (thin stroke, one style) ----------
+  var ICON = {
+    home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    plan: '<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/>',
+    study: '<path d="M3 9l9-5 9 5-9 5z"/><path d="M7 11.5V16c0 1.5 2.5 3 5 3s5-1.5 5-3v-4.5"/>',
+    money: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 14.5h2"/>',
+    track: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
+    library: '<path d="M4 5a2 2 0 0 1 2-2h4v18H6a2 2 0 0 1-2-2zM14 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4z"/>',
+    inner: '<rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    lock: '<rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="M6 12.5l4 4L18 8"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    next: '<path d="M9 5l7 7-7 7"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    repeat: '<path d="M4 10V9a4 4 0 0 1 4-4h11l-3-3M20 14v1a4 4 0 0 1-4 4H5l3 3"/>',
+    transfer: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 6.5L12 13l8.5-6.5"/>',
+    mailOpen: '<path d="M3 10l9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3.5 10.5L12 16l8.5-5.5"/>',
+    pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
+    heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+    star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>',
+    book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
+    film: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>',
+    food: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M16 3c-2 1.5-2.5 4-2.5 7H17V3zM17 10v11"/>',
+    dumbbell: '<path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.5 5.6 3.5 9s-1 6.4-3.5 9c-2.5-2.6-3.5-5.6-3.5-9s1-6.4 3.5-9z"/>',
+    bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+    upload: '<path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+    list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+    text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
+    play: '<path d="M7 4.5v15l12-7.5z"/>',
+    pause: '<path d="M8 5v14M16 5v14"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+    up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    backspace: '<path d="M9 5h11a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 20 19H9l-6.5-7zM12 9.5l5 5M17 9.5l-5 5"/>',
+    down2: '<path d="M5 9l7 7 7-7"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+    link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
+    people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>',
+    gift: '<rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8c-2-3-6-3-6-1s4 1 6 1c2 0 6 1 6-1s-4-2-6 1"/>',
+    sparkle: '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
+    pray: '<path d="M12 3v18M8 7c0 4 4 5 4 9M16 7c0 4-4 5-4 9"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'
+  };
+  H.icon = function (name, cls) {
+    return '<svg class="i' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICON[name] || '') + '</svg>';
+  };
+
+  // ---------- state ----------
+  var S = H.S = {
+    screen: 'home', sub: null, cache: {}, loading: {}, error: {},
+    token: null, tokenExp: 0, lockTimer: null, unlocking: false, lockError: '',
+    sheet: null, toastTimer: null
+  };
+
+  // ---------- helpers ----------
+  H.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
+  };
+  var esc = H.esc;
+  H.$ = function (id) { return document.getElementById(id); };
+  H.store = function (k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} };
+  H.load = function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  var MON = H.MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONTHS = H.MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var WDS = H.WDS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  H.fmtDate = function (ymd, withYear) {
+    if (!ymd) return '';
+    var p = ymd.split('-');
+    var y = withYear === false ? '' : ((withYear || p[0] !== String(new Date().getFullYear())) ? ' ' + p[0] : '');
+    return Number(p[2]) + ' ' + MON[Number(p[1]) - 1] + y;
+  };
+  H.fmtLong = function (ymd) { if (!ymd) return ''; var p = ymd.split('-'); return Number(p[2]) + ' ' + MONTHS[Number(p[1]) - 1] + ' ' + p[0]; };
+  H.wd = function (ymd) { var p = ymd.split('-').map(Number); return WDS[new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay()]; };
+  H.addDays = function (ymd, n) {
+    var p = ymd.split('-').map(Number), d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+    return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+  };
+  H.diff = function (a, b) {
+    var x = a.split('-').map(Number), y = b.split('-').map(Number);
+    return Math.round((Date.UTC(y[0], y[1] - 1, y[2]) - Date.UTC(x[0], x[1] - 1, x[2])) / 864e5);
+  };
+  H.inDays = function (n) { return n === 0 ? 'today' : (n === 1 ? 'tomorrow' : (n === -1 ? 'yesterday' : (n < 0 ? -n + ' days ago' : 'in ' + n + ' days'))); };
+  H.plural = function (n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); };
+  var SYM = { KZT: '₸', USD: '$', EUR: '€' };
+  H.money = function (n, cur, signed) {
+    cur = cur || 'KZT';
+    var neg = n < 0, v = Math.abs(n);
+    var digits = cur === 'KZT' ? (Math.round(v) === v ? 0 : 2) : 2;
+    if (cur !== 'KZT' && Math.round(v) === v) digits = 0;
+    var s = v.toFixed(digits).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    var sign = neg ? '−' : (signed && n > 0 ? '+' : '');
+    return cur === 'KZT' ? sign + s + ' ₸' : sign + SYM[cur] + s;
+  };
+  H.today = function () { return (S.cache.home && S.cache.home.today) || new Date().toISOString().slice(0, 10); };
+
+  // ---------- server calls ----------
+  // Writes still on their way to the sheet (reads are not counted).
+  S.pending = 0;
+  var READS = /^(get|search|unlock|lock|check)/;
+  H.call = function (fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    if (READS.test(fn)) return run(fn, args);
+    S.pending++;
+    var done = function () { S.pending = Math.max(0, S.pending - 1); if (!S.pending) afterWrites(); };
+    return run(fn, args).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+  };
+  // Writes to a tab without IDs (Finance) go one by one, so a row number is never used after another delete moved it.
+  // `args` is called right before sending; ok(result) runs before the next one is sent.
+  var line = Promise.resolve();
+  H.queue = function (fn, args, ok) {
+    S.pending++;
+    var done = function () { S.pending = Math.max(0, S.pending - 1); if (!S.pending) afterWrites(); };
+    var p = line.then(function () { return run(fn, args()); }).then(function (r) { if (ok) ok(r); return r; });
+    line = p.catch(function () {});
+    return p.then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+  };
+  window.addEventListener('beforeunload', function (e) { if (S.pending) { e.preventDefault(); e.returnValue = ''; } });
+  // When the last write has finished, load the patched screens again from the sheet.
+  S.patched = {}; S.patchSeq = {}; S.seq = 0;
+  function afterWrites() {
+    var keys = Object.keys(S.patched); S.patched = {};
+    keys.forEach(function (k) { S.fresh[k] = false; });
+    if (keys.length) H.render();
+  }
+  // Change cached screen data at once (the sheet is written in the background).
+  // fn(data) gets each cached object whose key matches `test` (a key, a prefix ending with ':', or a RegExp).
+  H.patch = function (test, fn) {
+    Object.keys(S.cache).forEach(function (k) {
+      var hit = test instanceof RegExp ? test.test(k) : (test.slice(-1) === ':' ? k.indexOf(test) === 0 : k === test);
+      if (!hit || !S.cache[k]) return;
+      try { fn(S.cache[k], k); } catch (e) { console.error(e); }
+      S.patched[k] = true; S.patchSeq[k] = ++S.seq;
+      keepSoon(k);
+    });
+  };
+  // Rows not yet in the sheet get a temporary negative row / 'tmp' id; they cannot be opened until saved.
+  var tmpN = 0;
+  H.tmpRow = function () { return -(++tmpN); };
+  H.tmpId = function () { return 'tmp' + (++tmpN); };
+  function run(fn, args) {
+    return new Promise(function (resolve, reject) {
+      if (window.google && google.script && google.script.run) {
+        var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) {
+          reject(new Error(e && e.message ? String(e.message).replace(/^(Exception|Error):\s*/, '') : 'Error'));
+        });
+        if (!r[fn]) return reject(new Error('Unknown action'));
+        r[fn].apply(r, args);
+      } else if (window.MOCK && MOCK[fn]) {
+        setTimeout(function () { try { resolve(MOCK[fn].apply(null, args)); } catch (e) { reject(e); } }, 150);
+      } else reject(new Error('offline'));
+    });
+  };
+
+  // Load (and cache) a screen's data. Non-private data is also kept on the device,
+  // so a screen opens at once with the last known data and refreshes in the background.
+  // every screen except the locked (private) ones; when the device storage is full, the longest unused screens are dropped
+  var KEEP = /^(home|plan|study|finance|bills:\d{4}-\d{2}|track:\d{4}-\d{2}|cal:\d{4}-\d{2}|library|excerpts|inner|settings|prayers|manifest)$/;
+  function keep(key, d) {
+    if (!KEEP.test(key)) return;
+    var v = JSON.stringify(d), used = {};
+    try { used = JSON.parse(localStorage.getItem('hwl.c._used') || '{}') || {}; } catch (e) {}
+    used[key] = Date.now();
+    for (var tries = 0; tries < 30; tries++) {
+      try { localStorage.setItem('hwl.c.' + key, v); localStorage.setItem('hwl.c._used', JSON.stringify(used)); return; } catch (e) {
+        var old = Object.keys(used).filter(function (k) { return k !== key && k !== 'home'; }).sort(function (a, b) { return used[a] - used[b]; })[0];
+        if (!old) return;
+        localStorage.removeItem('hwl.c.' + old); delete used[old];
+      }
+    }
+  }
+  // an instant change is also kept on the device, so it is still there if the app is closed before the sheet answers
+  H.beforeKeep = {};
+  var keepT = {};
+  function keepSoon(k) { if (!KEEP.test(k)) return; clearTimeout(keepT[k]); keepT[k] = setTimeout(function () { var d = S.cache[k]; if (!d) return; if (H.beforeKeep[k]) H.beforeKeep[k](d); keep(k, d); }, 400); }
+  try { Object.keys(localStorage).forEach(function (k) { if (/^hwl\.c\.money|^hwl\.last(Acc|Cat)/.test(k)) localStorage.removeItem(k); }); } catch (e) {}
+  function kept(key) { if (!KEEP.test(key)) return null; try { var v = localStorage.getItem('hwl.c.' + key); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  S.fresh = {};
+  H.data = function (key, fn, args, force) {
+    if (S.cache[key] && !force) return Promise.resolve(S.cache[key]);
+    if (S.loading[key] && !force) return S.loading[key];
+    S.error[key] = '';
+    var seq0 = S.seq;
+    var p = H.call.apply(null, [fn].concat(args || [])).then(function (d) {
+      S.loading[key] = null;
+      if (S.patched[key] && S.pending) { S.fresh[key] = false; return S.cache[key]; } // keep the instant change; reload after the writes
+      // asked before the last instant change: this answer is old, keep the change and ask again
+      if ((S.patchSeq[key] || 0) > seq0 && S.cache[key]) { S.fresh[key] = false; return S.pending ? S.cache[key] : H.data(key, fn, args, true); }
+      S.cache[key] = d; S.fresh[key] = true; keep(key, d); return d;
+    }, function (e) { S.loading[key] = null; S.error[key] = e.message; throw e; });
+    S.loading[key] = p;
+    return p;
+  };
+  // re-render only when nobody is typing on the page
+  function quietRefresh() { var a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && !a.closest('.sheet')) return; H.render(); }
+  // Refresh button: the server forgets its ready answers, the open screen loads again at once, the others when they are opened.
+  H.reloadAll = function () {
+    if (S.reloading) return;
+    S.reloading = true; H.render();
+    H.call('refreshData').then(function () {
+      stale(); H.render();
+      return Promise.all(Object.keys(S.loading).map(function (k) { return S.loading[k]; }));
+    }).then(function () { S.reloading = false; H.render(); H.toast('Updated'); }, function (e) { S.reloading = false; H.render(); H.toast('Not updated: ' + e.message); });
+  };
+  function stale() { Object.keys(S.cache).forEach(function (k) { S.fresh[k] = false; }); }
+  H.refreshBtn = function () { return '<button type="button" class="icon-btn reload-btn' + (S.reloading ? ' spin' : '') + '" data-act="reload-all" aria-label="Refresh">' + H.icon('refresh') + '</button>'; };
+  // Back in the app after a while: show what was changed on another device or in the sheet.
+  var hiddenAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 120000) { stale(); quietRefresh(); }
+  });
+  H.invalidate = function () { for (var i = 0; i < arguments.length; i++) { S.fresh[arguments[i]] = false; } };
+
+  // Save something, then refresh the given caches quietly.
+  H.save = function (fn, args, opts) {
+    opts = opts || {};
+    var p = H.call.apply(null, [fn].concat(args || []));
+    if (opts.patch) { opts.patch(); H.render(); }
+    return p.then(function (r) {
+      if (opts.ok !== false) H.toast(opts.ok || 'Saved');
+      (opts.refresh || []).forEach(function (k) { H.invalidate(k); });
+      if (opts.refresh && opts.refresh.length) H.refresh();
+      return r;
+    }, function (e) {
+      (opts.refresh || []).forEach(function (k) { H.invalidate(k); });
+      if (opts.patch) H.render();
+      H.toast(opts.fail || ('Not saved: ' + e.message), opts.retry);
+      throw e;
+    });
+  };
+
+  // ---------- toast ----------
+  H.toast = function (text, retry, undo) {
+    var el = H.$('toast');
+    el.innerHTML = '<div class="toast"><span>' + esc(text) + '</span>' +
+      (retry ? '<button type="button" id="toast-retry">Open</button>' : '') +
+      (undo ? '<button type="button" id="toast-undo">Undo</button>' : '') + '</div>';
+    if (retry) H.$('toast-retry').onclick = function () { el.innerHTML = ''; retry(); };
+    if (undo) H.$('toast-undo').onclick = function () { el.innerHTML = ''; undo(); };
+    clearTimeout(S.toastTimer);
+    S.toastTimer = setTimeout(function () { el.innerHTML = ''; }, (retry || undo) ? 6000 : 2400);
+  };
+
+  // ---------- navigation ----------
+  var NAV = [['home', 'Home'], ['plan', 'Plan'], ['study', 'Study'], ['money', 'Money'], ['track', 'Track'], ['library', 'Library']];
+  var TABS = ['home', 'plan', 'money', 'track', 'library'];
+  H.go = function (screen, sub) {
+    if (screen !== S.screen) H.turn('fade');
+    S.screen = screen; S.sub = sub || null;
+    if (H.screens[screen] && H.screens[screen].enter) H.screens[screen].enter();
+    H.closeSheet(true);
+    H.render();
+    window.scrollTo(0, 0);
+  };
+  function renderNav() {
+    var cur = S.screen === 'study' && window.innerWidth < 900 ? 'plan' : S.screen;
+    H.$('side').innerHTML = '<div class="brand">hwl</div>' +
+      '<button type="button" class="btn btn-accent new" data-act="add">' + H.icon('plus') + 'New</button>' +
+      NAV.map(function (n) {
+        return '<button type="button" class="nav" data-go="' + n[0] + '"' + (S.screen === n[0] ? ' aria-current="page"' : '') + '>' + H.icon(n[0]) + n[1] + '</button>';
+      }).join('') +
+      '<div class="nav-h">Private</div>' +
+      '<button type="button" class="nav" data-go="inner"' + (S.screen === 'inner' ? ' aria-current="page"' : '') + '>' + H.icon('inner') + 'Inner</button>' +
+      '<div class="side-bottom"><button type="button" class="nav" data-go="settings"' + (S.screen === 'settings' ? ' aria-current="page"' : '') + '>' + H.icon('settings') + 'Settings</button></div>';
+    H.$('tabbar').innerHTML = '<div class="tabs">' + TABS.map(function (k) {
+      var label = NAV.filter(function (n) { return n[0] === k; })[0][1];
+      return '<button type="button" class="tab" data-go="' + k + '" aria-label="' + label + '"' + (cur === k ? ' aria-current="page"' : '') + '>' + H.icon(k) + '</button>';
+    }).join('') + '</div><button type="button" class="plus" aria-label="Add" data-act="add">' + H.icon('plus', 'thick') + '</button>';
+  }
+
+  // the next render is a new page: 'fwd' and 'back' slide it in a little, 'fade' only fades
+  H.turn = function (dir) { S.turn = dir; };
+  H.render = function () {
+    // while a search field on the page is being typed in, the page is not redrawn under the keyboard
+    var ae = document.activeElement;
+    if (ae && ae.hasAttribute && ae.hasAttribute('data-hold') && S.rendered === S.screen) { S.held = true; return; }
+    S.rendered = S.screen; S.held = false;
+    document.body.setAttribute('data-screen', S.screen);
+    document.documentElement.setAttribute('data-screen', S.screen);
+    renderNav();
+    var scr = H.screens[S.screen] || H.screens.home;
+    var main = H.$('main');
+    var html;
+    try { html = scr.view(); } catch (e) { console.error(e); html = '<div class="loading">Something went wrong. <button type="button" class="btn btn-dark" data-act="reload">Reload</button></div>'; }
+    var turn = S.turn; S.turn = null;
+    var before = turn && turn !== 'fade' ? {} : snapAnim(main), focusK = document.activeElement && main.contains(document.activeElement) && document.activeElement.getAttribute('data-k');
+    main.innerHTML = html;
+    playAnim(main, before);
+    if (turn) { main.classList.remove('in-fwd', 'in-back', 'in-fade'); void main.offsetWidth; main.classList.add('in-' + turn); clearTimeout(main.t); main.t = setTimeout(function () { main.classList.remove('in-' + turn); }, 600); }
+    if (focusK) { var f = main.querySelector('[data-k="' + focusK + '"]'); if (f) try { f.focus({ preventScroll: true }); } catch (e) {} }
+    if (scr.after) try { scr.after(); } catch (e) { console.error(e); }
+    H.stick();
+    if (sg.box && !sg.el.isConnected) sgClose(); // suggestions of a field that is gone
+  };
+
+  document.addEventListener('focusout', function (e) {
+    if (e.target.hasAttribute && e.target.hasAttribute('data-hold')) setTimeout(function () { if (S.held) H.render(); }, 400);
+  });
+
+  // ---------- live numbers: rings, bars, percents, charts and ticks move from the old value to the new one ----------
+  // data-k = stable key; data-n = number (text counts up), data-f = ring fraction, data-w = bar width %, data-pts = chart points, data-on = tick/square state
+  var EASE = function (t) { return 1 - Math.pow(1 - t, 3); };
+  var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function snapAnim(root) {
+    var o = {};
+    Array.prototype.forEach.call(root.querySelectorAll('[data-k]'), function (el) {
+      o[el.getAttribute('data-k')] = { n: el.getAttribute('data-n'), f: el.getAttribute('data-f'), w: el.getAttribute('data-w'), h: el.getAttribute('data-h'), pts: el.getAttribute('data-pts'), on: el.getAttribute('data-on'), arcs: el.getAttribute('data-arcs') };
+    });
+    return o;
+  }
+  function tween(ms, step) {
+    var t0 = null;
+    function fr(t) { if (t0 == null) t0 = t; var k = Math.min(1, (t - t0) / ms); step(EASE(k)); if (k < 1) requestAnimationFrame(fr); }
+    requestAnimationFrame(fr);
+  }
+  function playAnim(root, before) {
+    if (calm) return;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-k]'), function (el) {
+      var o = before[el.getAttribute('data-k')]; if (!o) return;
+      var n = el.getAttribute('data-n'), f = el.getAttribute('data-f'), w = el.getAttribute('data-w'), pts = el.getAttribute('data-pts'), on = el.getAttribute('data-on');
+      if (n != null && o.n != null && n !== o.n && n !== '' && o.n !== '') {
+        var a = Number(o.n), b = Number(n), fmt = el.getAttribute('data-fmt') || '#', dec = /\./.test(n) || /\./.test(o.n) ? 1 : 0;
+        var cur = el.getAttribute('data-cur'), signed = el.hasAttribute('data-signed');
+        // money: whole numbers while counting, the exact amount at the end
+        var show = cur ? function (v, end) { return H.money(end ? b : Math.round(v), cur, signed); } : function (v) { return fmt.replace('#', v.toFixed(dec)); };
+        el.textContent = show(a);
+        tween(700, function (k) { el.textContent = show(a + (b - a) * k, k >= 1); });
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
+      if (f != null && o.f != null && f !== o.f) {
+        var C = Number(el.getAttribute('data-c')), fa = Math.min(1, Number(o.f)), fb = Math.min(1, Number(f));
+        tween(800, function (k) { var v = fa + (fb - fa) * k; el.setAttribute('stroke-dasharray', (C * v) + ' ' + C); el.style.opacity = v > 0.001 ? 1 : 0; });
+      }
+      if (w != null && o.w != null && w !== o.w) {
+        el.style.transition = 'none'; el.style.width = o.w + '%'; void el.offsetWidth;
+        el.style.transition = ''; el.style.width = w + '%';
+      }
+      var h = el.getAttribute('data-h');
+      if (h != null && o.h != null && h !== o.h) { el.style.transition = 'none'; el.style.height = o.h + '%'; void el.offsetWidth; el.style.transition = ''; el.style.height = h + '%'; }
+      if (pts && o.pts && pts !== o.pts) {
+        var pa = o.pts.split(' ').map(function (q) { return q.split(',').map(Number); }), pb = pts.split(' ').map(function (q) { return q.split(',').map(Number); });
+        if (pa.length === pb.length) tween(800, function (k) { el.setAttribute('points', pb.map(function (q, i) { return q[0] + ',' + (pa[i][1] + (q[1] - pa[i][1]) * k).toFixed(1); }).join(' ')); });
+      }
+      // donut: data-arcs = "name~length~offset|..." and each arc circle has data-a = name
+      var arcs = el.getAttribute('data-arcs');
+      if (arcs != null && o.arcs != null && arcs !== o.arcs) {
+        var C2 = Number(el.getAttribute('data-c')), old = {};
+        o.arcs.split('|').forEach(function (q) { var p = q.split('~'); if (p[0]) old[p[0]] = [Number(p[1]), Number(p[2])]; });
+        Array.prototype.forEach.call(el.querySelectorAll('[data-a]'), function (c) {
+          var nm = c.getAttribute('data-a'), l1 = Number(c.getAttribute('data-len')), s1 = Number(c.getAttribute('data-off'));
+          var was = old[nm] || [0, s1], l0 = was[0], s0 = was[1];
+          var put = function (k) { c.setAttribute('stroke-dasharray', Math.max(l0 + (l1 - l0) * k, 0.01) + ' ' + C2); c.setAttribute('stroke-dashoffset', -(s0 + (s1 - s0) * k)); };
+          put(0); tween(800, put);
+        });
+      }
+      if (on != null && o.on != null && on !== o.on) el.classList.add(on === '1' ? 'pop-on' : 'pop-off');
+    });
+  }
+  // Re-render after data arrives (screens call H.data inside view and use H.wait).
+  H.refresh = function () { H.render(); };
+  H.wait = function (key, fn, args) {
+    if (S.cache[key]) {
+      if (!S.fresh[key] && !S.loading[key] && !(S.patched[key] && S.pending)) H.data(key, fn, args, true).then(quietRefresh, function () {});
+      return S.cache[key];
+    }
+    var old = kept(key);
+    if (old) { S.cache[key] = old; if (!S.loading[key]) H.data(key, fn, args, true).then(quietRefresh, function () {}); return old; }
+    if (S.error[key]) return null;
+    if (!S.loading[key]) H.data(key, fn, args).then(H.refresh, H.refresh);
+    return null;
+  };
+  H.loadingView = function (key) {
+    if (S.error[key]) return '<div class="loading">Could not load. ' + esc(S.error[key]) + ' <button type="button" class="btn btn-dark" data-act="retry-load" data-key="' + key + '">Retry</button></div>';
+    return '<div class="loading" aria-busy="true">Loading…</div>';
+  };
+
+  // ---------- small view helpers ----------
+  // the laptop has its own layout: one toolbar line (title, switch, period, search, actions) and two independent columns
+  var WIDE = window.matchMedia('(min-width:900px)');
+  H.wide = function () { return WIDE.matches; };
+  if (WIDE.addEventListener) WIDE.addEventListener('change', function () { H.render(); });
+  // items in phone order; on the laptop the letters say where each one goes: a = left, b = right, t = full width above, w = full width below; kind: wide-l (the left one is wider, the default), even, keep (a short left column stays on the screen)
+  H.cols = function (items, where, kind) {
+    if (!H.wide()) return '<div class="cols">' + items.join('') + '</div>';
+    var c = { a: '', b: '', t: '', w: '' };
+    items.forEach(function (x, i) { c[where.charAt(i) || 'b'] += x || ''; });
+    var full = function (h) { return h && '<div class="duo one"><div class="col full">' + h + '</div></div>'; };
+    if (!c.b) return full(c.t + c.a + c.w);
+    return full(c.t) + '<div class="duo ' + (kind || 'wide-l') + '"><div class="col">' + c.a + '</div><div class="col">' + c.b + '</div></div>' + full(c.w);
+  };
+  // a column higher than the window sticks by its bottom, a shorter one by its top
+  H.stick = function () {
+    var el = document.querySelector('.duo.keep > .col'); if (!el) return;
+    el.style.top = Math.min(28, window.innerHeight - el.offsetHeight - 28) + 'px';
+  };
+  window.addEventListener('resize', function () { H.stick(); });
+  H.bar = function (left, right) { return '<header class="screen-head tbar">' + left + '<span class="grow"></span>' + (right || '') + H.refreshBtn() + '</header>'; };
+  // mid = what stands right after the title on the laptop (the phone shows it under the header itself)
+  H.head = function (title, right, back, mid) {
+    if (H.wide()) return H.bar((back ? '<button type="button" class="back" data-go="' + back[0] + '"' + (back[2] ? ' data-sub="' + back[2] + '"' : '') + '>' + H.icon('back') + esc(back[1]) + '</button>' : '') + '<h1 class="screen-title">' + esc(title) + '</h1>' + (mid || ''), right);
+    return '<header class="screen-head">' + (back ? '<div class="row-between"><button type="button" class="back" data-go="' + back[0] + '"' + (back[2] ? ' data-sub="' + back[2] + '"' : '') + '>' + H.icon('back') + esc(back[1]) + '</button>' + H.refreshBtn() + '</div>' : '') +
+      '<div class="row-between"><h1 class="screen-title">' + esc(title) + '</h1><span class="row-gap">' + (right || '') + (back ? '' : H.refreshBtn()) + '</span></div></header>';
+  };
+  H.sec = function (title, right, body, cls) {
+    return '<section class="sec' + (cls ? ' ' + cls : '') + '"><div class="sec-h"><h2>' + esc(title) + '</h2>' + (right || '') + '</div>' + body + '</section>';
+  };
+  // copy: the old way first (works inside the Apps Script frame), then the Clipboard API
+  H.copy = function (t) {
+    function old() {
+      var a = document.createElement('textarea'); a.value = t; a.setAttribute('readonly', ''); a.style.position = 'fixed'; a.style.opacity = '0';
+      document.body.appendChild(a); a.select(); a.setSelectionRange(0, t.length);
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+      a.remove(); return ok;
+    }
+    if (old()) return Promise.resolve();
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t);
+    return Promise.reject(new Error('Copy is blocked'));
+  };
+  // a phone number as a small button: a tap copies it, the icon turns into a tick for a moment
+  H.copyChip = function (text) {
+    return '<button type="button" class="copy-chip" data-act="copy-chip" data-v="' + esc(text) + '" aria-label="Copy ' + esc(text) + '">' + H.icon('copy', 'xs') + '<span>' + esc(text) + '</span></button>';
+  };
+  H.seg = function (name, opts, value) {
+    return '<div class="seg" role="group">' + opts.map(function (o) {
+      return '<button type="button" data-act="' + name + '" data-v="' + esc(o[0]) + '" aria-pressed="' + (String(value) === String(o[0])) + '">' + esc(o[1]) + '</button>';
+    }).join('') + '</div>';
+  };
+  H.tick = function (done, act, attrs, label, color, k) {
+    return '<button type="button" class="tick' + (done ? ' on' : '') + '" data-act="' + act + '" ' + (attrs || '') + (k ? ' data-k="' + esc(k) + '" data-on="' + (done ? 1 : 0) + '"' : '') + ' aria-pressed="' + !!done + '" aria-label="' + esc((done ? 'Undo ' : 'Complete ') + (label || '')) + '"' +
+      (done && color ? ' style="background:' + color + ';border-color:' + color + '"' : '') + '>' + H.icon('check') + '</button>';
+  };
+  H.empty = function (text) { return '<div class="empty">' + esc(text) + '</div>'; };
+  H.dateBadge = function (ymd, red) {
+    return '<div class="date-badge"><div class="wd' + (red ? ' red' : '') + '">' + H.wd(ymd).toUpperCase() + '</div><div class="n">' + Number(ymd.slice(8)) + '</div><div class="m">' + MON[Number(ymd.slice(5, 7)) - 1] + '</div></div>';
+  };
+
+  // ---------- sheets (bottom sheet on phone, dialog on desktop) ----------
+  H.sheet = function (title, body, opts) {
+    S.sheet = { title: title, body: body, opts: opts || {} };
+    renderSheet();
+    var f = document.querySelector('.sheet [autofocus]');
+    if (f) setTimeout(function () { f.focus(); if (f.hasAttribute('data-amount') && document.body.contains(f)) padOpen(f); }, 50);
+  };
+  H.closeSheet = function (silent) {
+    if (!S.sheet) return;
+    var c = S.sheet.opts.onClose; S.sheet = null; H.form.state = null; renderSheet();
+    if (c && !silent) c();
+  };
+  function renderSheet() {
+    var o = H.$('overlay');
+    padClose();
+    if (!S.sheet) {
+      // the closed sheet slides away as a copy that cannot be touched
+      var was = o.firstElementChild, top = was && was.firstElementChild.scrollTop; o.innerHTML = ''; document.body.classList.remove('noscroll');
+      if (was && !calm) { was.inert = true; was.classList.add('out'); was.removeAttribute('data-act'); Array.prototype.forEach.call(was.querySelectorAll('[id]'), function (x) { x.removeAttribute('id'); }); was.firstElementChild.classList.remove('sheet'); was.firstElementChild.classList.add('sheet-out'); document.body.appendChild(was); was.firstElementChild.scrollTop = top; setTimeout(function () { was.remove(); }, 190); }
+      return;
+    }
+    document.body.classList.add('noscroll');
+    o.innerHTML = '<div class="backdrop" data-act="close-sheet"><div class="sheet' + (S.sheet.opts.wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="sheet-title">' +
+      '<div class="grab"></div><div class="sheet-h"><h2 id="sheet-title">' + esc(S.sheet.title) + '</h2>' +
+      '<button type="button" class="icon-btn" data-act="close-sheet-btn" aria-label="Close">' + H.icon('close') + '</button></div>' +
+      '<div class="sheet-body">' + S.sheet.body + '</div></div></div>';
+    if (S.sheet.opts.after) S.sheet.opts.after();
+  }
+  H.updateSheet = function (body) { if (S.sheet) { S.sheet.body = body; var b = document.querySelector('.sheet-body'); if (b) { b.innerHTML = body; if (S.sheet.opts.after) S.sheet.opts.after(); padSync(); } } };
+
+  // ---------- amount keypad with a calculator ----------
+  // On a phone an amount field opens these keys instead of the system keyboard; on a computer "1200+350" can be typed.
+  var TOUCH = navigator.maxTouchPoints > 0 || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  function tokens(t) { return String(t == null ? '' : t).replace(/[\s\u00a0]/g, '').replace(/,/g, '.').replace(/[−–]/g, '-').replace(/[×x]/g, '*').replace(/[÷:]/g, '/').match(/\d+\.?\d*|\.\d+|[-+*\/]/g) || []; }
+  function isOp(x) { return /^[-+*\/]$/.test(x); }
+  // '1200+350*2' -> '1900'; an operator at the end is ignored; '' when there is nothing to count
+  H.calc = function (text) {
+    var t = tokens(text), sum = 0, cur = null, sign = 1, op = '';
+    while (t.length && isOp(t[t.length - 1])) t.pop();
+    if (!t.length) return '';
+    for (var i = 0; i < t.length; i++) {
+      if (!isOp(t[i])) { var n = Number(t[i]); cur = cur === null ? n : op === '/' ? cur / n : cur * n; }
+      else if (t[i] === '*' || t[i] === '/') op = t[i];
+      else { if (cur !== null) sum += sign * cur; cur = null; sign = t[i] === '-' ? -1 : 1; }
+    }
+    sum += sign * (cur || 0);
+    return isFinite(sum) ? String(Math.round(sum * 100) / 100) : '';
+  };
+  // '12500+300.5' -> '12 500 + 300,5'
+  function calcShow(text) {
+    return tokens(text).map(function (x, i) {
+      if (isOp(x)) { var s = { '+': '+', '-': '−', '*': '×', '/': '÷' }[x]; return i ? ' ' + s + ' ' : s; }
+      var p = x.split('.'); return p[0].replace(/\B(?=(\d{3})+$)/g, '\u00a0') + (p.length > 1 ? ',' + p[1] : '');
+    }).join('');
+  }
+  function amountLook(el) {
+    var v = el.value, n = v.length, t = tokens(v), res = el.parentNode.querySelector('.res'), many = t.slice(1).some(isOp);
+    el.style.fontSize = (n > 22 ? 20 : n > 15 ? 25 : n > 11 ? 30 : 36) + 'px';
+    if (res) { var r = many ? H.calc(v) : ''; res.textContent = r === '' ? '' : '= ' + calcShow(r); }
+    el.scrollLeft = 99999;
+  }
+  var pad = { name: '', el: null, hold: null };
+  function padInput() { return document.querySelector('.sheet [data-amount][name="' + pad.name + '"]'); }
+  function padOpen(el) {
+    if (!TOUCH) return;
+    var first = !pad.name;
+    if (pad.name && pad.name !== el.name) padCommit();
+    pad.name = el.name;
+    if (!pad.el) {
+      pad.el = document.createElement('div'); pad.el.className = 'pad'; pad.el.setAttribute('role', 'group'); pad.el.setAttribute('aria-label', 'Amount keys');
+      var k = function (v, t, cls, lab) { return '<button type="button" tabindex="-1" data-key="' + v + '"' + (cls ? ' class="' + cls + '"' : '') + (lab ? ' aria-label="' + lab + '"' : '') + '>' + t + '</button>'; };
+      pad.el.innerHTML = '<div class="pad-in">' + k('+', '+', 'op', 'Plus') + k('-', '−', 'op', 'Minus') + k('*', '×', 'op', 'Multiply') + k('/', '÷', 'op', 'Divide') +
+        k('7', '7') + k('8', '8') + k('9', '9') + k('=', '=', 'op', 'Equals') + k('4', '4') + k('5', '5') + k('6', '6') + k('.', ',', 'fn', 'Decimal comma') +
+        k('1', '1') + k('2', '2') + k('3', '3') + k('del', H.icon('backspace'), 'fn', 'Delete, hold to clear') + k('00', '00') + k('0', '0') + k('000', '000') + k('ok', 'OK', 'ok') + '</div>';
+      // pointerdown answers at once and does not take the focus; a second finger works too
+      pad.el.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        var b = e.target.closest('[data-key]'); if (!b) return;
+        var v = b.getAttribute('data-key'); if (v === 'ok') return;
+        padKey(v);
+        if (v === 'del') pad.hold = setTimeout(function () { padKey('clear'); }, 500);
+      });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { pad.el.addEventListener(n, function () { clearTimeout(pad.hold); }); });
+      // OK closes on the finished tap, so the tap does not fall through to a button under the keys; a click without a pointer comes from VoiceOver
+      pad.el.addEventListener('click', function (e) { var b = e.target.closest('[data-key]'); if (!b) return; if (b.getAttribute('data-key') === 'ok') padClose(); else if (e.detail === 0) padKey(b.getAttribute('data-key')); });
+      ['touchstart', 'contextmenu'].forEach(function (n) { pad.el.addEventListener(n, function (e) { if (n === 'contextmenu') e.preventDefault(); }, { passive: n === 'touchstart' }); });
+      document.body.appendChild(pad.el);
+    }
+    document.body.classList.add('pad-open');
+    padSync();
+    setTimeout(function () { var i = padInput(); if (i) i.closest('.field').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, first ? 260 : 0);
+  }
+  function padSync() {
+    Array.prototype.forEach.call(document.querySelectorAll('.sheet [data-amount]'), function (el) { amountLook(el); el.parentNode.classList.toggle('on', el.name === pad.name); });
+    if (pad.name && !padInput()) padClose();
+  }
+  function padCommit() { var el = padInput(); if (el) { el.value = calcShow(H.calc(el.value)); amountLook(el); el.parentNode.classList.remove('on'); } }
+  function padClose() { if (!pad.name) return; var el = padInput(); padCommit(); pad.name = ''; if (el) el.blur(); clearTimeout(pad.hold); document.body.classList.remove('pad-open'); }
+  function padKey(v) {
+    var el = padInput(); if (!el) return;
+    var t = tokens(el.value), last = t[t.length - 1];
+    if (v === 'clear') t = [];
+    else if (v === '=') t = tokens(H.calc(el.value));
+    else if (v === 'del') { if (last) { last = last.slice(0, -1); if (last) t[t.length - 1] = last; else t.pop(); } }
+    else if (isOp(v)) { if (!t.length) { if (v === '-') t.push(v); } else if (isOp(last)) { if (t.length > 1) t[t.length - 1] = v; } else t.push(v); }
+    else if (v === '.') { if (!last || isOp(last)) t.push('0.'); else if (last.indexOf('.') < 0) t[t.length - 1] = last + '.'; }
+    else {
+      if (!last || isOp(last)) t.push(/^0+$/.test(v) ? '0' : v);
+      else if (last === '0') t[t.length - 1] = /^0+$/.test(v) ? '0' : v;
+      else { var d = last.indexOf('.'); last += v; if (d >= 0) last = last.slice(0, d + 3); if (last.replace('.', '').length <= 12) t[t.length - 1] = last; }
+    }
+    el.value = calcShow(t.join(''));
+    amountLook(el);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  document.addEventListener('focusin', function (e) { if (e.target.hasAttribute && e.target.hasAttribute('data-amount')) padOpen(e.target); });
+  document.addEventListener('input', function (e) { if (!TOUCH && e.target.hasAttribute && e.target.hasAttribute('data-amount')) amountLook(e.target); });
+  // a tap on the amount opens the keys; a tap on another field or on empty space closes them
+  // the keys open on touch and lift the form, so the finger may come up over another field: a tap that started on the amount still counts as a tap on it
+  var downAmt = null;
+  document.addEventListener('pointerdown', function (e) { downAmt = e.target.closest ? e.target.closest('.amount-row') : null; }, true);
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('.amount-row') || (downAmt && downAmt.isConnected ? downAmt : null); downAmt = null;
+    if (a) { var i = a.querySelector('[data-amount]'); if (i) { padOpen(i); if (!TOUCH) i.focus(); } return; }
+    if (pad.name && !e.target.closest('.pad,[data-chip],[data-multi]')) padClose();
+  }, true);
+  // the blue ring around buttons and lists is only for moving with the Tab key, a tap leaves none
+  document.addEventListener('keydown', function (e) { if (e.key === 'Tab') document.body.classList.add('kb'); });
+  document.addEventListener('pointerdown', function () { document.body.classList.remove('kb'); }, true);
+
+  // ---------- generic forms ----------
+  // def: { title, fields: [{ name, label, type, options, value, placeholder, live, show(state), hint }], submit(state) -> Promise, del() , delLabel }
+  H.form = function (def) {
+    var st = {};
+    def.fields.forEach(function (f) { st[f.name] = f.value == null ? '' : f.value; });
+    H.form.state = st; H.form.def = def;
+    H.sheet(def.title, formBody(def, st), { wide: def.wide, after: function () { bindForm(def); } });
+  };
+  function opt(o) { return Array.isArray(o) ? o : [o, o]; }
+  function fieldHtml(f, st) {
+    var v = st[f.name], id = 'f-' + f.name, req = f.required ? ' required' : '';
+    var lab = f.label ? '<label for="' + id + '" class="lab">' + esc(f.label) + '</label>' : '';
+    var t = f.type || 'text';
+    if (t === 'textarea') return '<div class="field">' + lab + '<textarea id="' + id + '" name="' + f.name + '" rows="' + (f.rows || 4) + '" placeholder="' + esc(f.placeholder || '') + '"' + req + (f.autofocus ? ' autofocus' : '') + '>' + esc(v) + '</textarea></div>';
+    if (t === 'select') return '<div class="field">' + lab + '<select id="' + id + '" name="' + f.name + '"' + req + '>' + (f.empty !== undefined ? '<option value="">' + esc(f.empty) + '</option>' : '') +
+      (f.options || []).map(function (o) { o = opt(o); return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(v) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div>';
+    if (t === 'chips') return '<div class="field"><div class="lab">' + esc(f.label || '') + '</div><div class="chips" role="group">' + (f.options || []).map(function (o) {
+      o = opt(o); return '<button type="button" class="chip" data-chip="' + f.name + '" data-v="' + esc(o[0]) + '" aria-pressed="' + (String(o[0]) === String(v)) + '">' + esc(o[1]) + '</button>';
+    }).join('') + '</div></div>';
+    if (t === 'multi') { var set = String(v || '').split(',').filter(Boolean); return '<div class="field"><div class="lab">' + esc(f.label || '') + '</div><div class="chips" role="group">' + (f.options || []).map(function (o) {
+      o = opt(o); return '<button type="button" class="chip" data-multi="' + f.name + '" data-v="' + esc(o[0]) + '" aria-pressed="' + (set.indexOf(String(o[0])) >= 0) + '">' + esc(o[1]) + '</button>';
+    }).join('') + '</div></div>'; }
+    if (t === 'color') return '<div class="field"><div class="lab">' + esc(f.label || 'Color') + '</div><div class="chips colors" role="group">' + (v && H.PALETTE.indexOf(v) < 0 ? [v] : []).concat(H.PALETTE).map(function (c) {
+      return '<button type="button" class="swatch" data-chip="' + f.name + '" data-v="' + c + '" aria-pressed="' + (c === v) + '" aria-label="Color ' + c + '" style="background:' + c + '"></button>';
+    }).join('') + '</div></div>';
+    if (t === 'check') return '<label class="check"><input type="checkbox" name="' + f.name + '"' + (v ? ' checked' : '') + '><span>' + esc(f.label) + '</span></label>';
+    if (t === 'rating') return '<div class="field">' + lab + '<select id="' + id + '" name="' + f.name + '"><option value="">No rating</option>' +
+      [10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map(function (n) { return '<option value="' + n + '"' + (String(n) === String(v) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div>';
+    if (t === 'amount') return '<div class="field amount-field">' + lab + '<div class="amount-row"><input id="' + id + '" name="' + f.name + '" data-amount' + (TOUCH ? ' readonly inputmode="none"' : ' inputmode="decimal"') + ' autocomplete="off" value="' + esc(calcShow(v)) + '" placeholder="0"' + (f.autofocus ? ' autofocus' : '') + '><span class="res" aria-live="polite"></span><span class="cur">' + esc(f.cur || '₸') + '</span></div></div>';
+    if (t === 'html') return f.html(st);
+    return '<div class="field">' + lab + '<input id="' + id + '" name="' + f.name + '" type="' + t + '" value="' + esc(v) + '" placeholder="' + esc(f.placeholder || '') + '"' + req +
+      (f.autofocus ? ' autofocus' : '') + (f.inputmode ? ' inputmode="' + f.inputmode + '"' : '') + (f.list ? ' list="' + f.list + '"' : '') + (f.suggest ? ' data-suggest="' + f.suggest + '"' : '') + ' autocomplete="off"></div>';
+  }
+  function formBody(def, st) {
+    var vis = def.fields.filter(function (f) { return !f.show || f.show(st); }), fields = '';
+    for (var i = 0; i < vis.length; i++) {
+      if (vis[i].half && vis[i + 1] && vis[i + 1].half) { fields += '<div class="row2">' + fieldHtml(vis[i], st) + fieldHtml(vis[i + 1], st) + '</div>'; i++; }
+      else fields += fieldHtml(vis[i], st);
+    }
+    return '<form class="form" data-form="generic" novalidate>' + fields +
+      (def.note ? '<div class="small">' + def.note(st) + '</div>' : '') +
+      '<div class="err" id="form-err" role="alert"></div>' +
+      '<div class="form-actions"><button type="submit" class="btn btn-accent grow">' + esc(def.submitLabel || 'Save') + '</button>' +
+      (def.del ? '<button type="button" class="btn btn-danger" data-act="form-del">' + esc(def.delLabel || 'Delete') + '</button>' : '') + '</div></form>';
+  }
+  function readForm() {
+    var form = document.querySelector('.sheet form[data-form="generic"]');
+    if (!form || !H.form.state) return;
+    var st = H.form.state;
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name) return;
+      st[el.name] = el.type === 'checkbox' ? el.checked : el.hasAttribute('data-amount') ? H.calc(el.value) : el.value;
+    });
+  }
+  H.form.read = readForm;
+  // A background save failed: say so and offer to open the form again with what was typed.
+  function failed(def, snap, text) {
+    setTimeout(function () {
+      H.toast(text, function () {
+        H.form(Object.assign({}, def, { fields: def.fields.map(function (f) { return Object.assign({}, f, { value: snap[f.name] }); }) }));
+      });
+    }, 50);
+  }
+  H.form.failed = failed;
+  function redraw() { readForm(); H.updateSheet(formBody(H.form.def, H.form.state)); }
+  H.form.redraw = redraw;
+  function bindForm(def) {
+    var form = document.querySelector('.sheet form[data-form="generic"]');
+    if (!form) return;
+    def.fields.forEach(function (f) {
+      if (!f.live) return;
+      var el = form.elements[f.name];
+      if (el) el.addEventListener('change', function () { readForm(); if (f.onChange) f.onChange(H.form.state); redraw(); });
+    });
+    Array.prototype.forEach.call(form.querySelectorAll('textarea'), function (t) {
+      var fit = function () { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, window.innerHeight * 0.6) + 'px'; };
+      fit(); t.addEventListener('input', fit);
+    });
+    Array.prototype.forEach.call(form.querySelectorAll('[data-amount]'), amountLook);
+    if (def.bind) def.bind(form, H.form.state);
+  }
+  H.form.set = function (name, value) { readForm(); H.form.state[name] = value; var f = H.form.def.fields.filter(function (x) { return x.name === name; })[0]; if (f && f.onChange) f.onChange(H.form.state); redraw(); };
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target.closest('form[data-form]');
+    if (!form) return;
+    e.preventDefault();
+    var kind = form.getAttribute('data-form');
+    if (kind === 'generic') {
+      readForm();
+      var btn = form.querySelector('[type=submit]'), err = H.$('form-err');
+      var def = H.form.def, snap = Object.assign({}, H.form.state), res;
+      err.textContent = '';
+      try { res = def.submit(H.form.state); } catch (x) { err.textContent = x && x.message ? x.message : 'Not saved'; return; }
+      if (def.wait || !res || typeof res.then !== 'function') {
+        btn.disabled = true;
+        Promise.resolve(res).then(function () { if (H.form.def === def) H.closeSheet(true); }, function (x) { btn.disabled = false; err.textContent = x && x.message ? x.message : 'Not saved'; });
+        return;
+      }
+      H.closeSheet(true);
+      res.catch(function (x) { failed(def, snap, 'Not saved: ' + (x && x.message ? x.message : 'error')); });
+      return;
+    }
+    if (H.forms[kind]) H.forms[kind](form, e);
+  });
+
+  // ---------- click delegation ----------
+  H.act = function (name, fn) { H.acts[name] = fn; };
+  H.act('copy-chip', function (el) {
+    var t = el.getAttribute('data-v');
+    H.copy(t).then(function () {
+      el.classList.add('done'); el.querySelector('svg').outerHTML = H.icon('check', 'xs'); H.toast('Copied');
+      setTimeout(function () { if (!el.isConnected) return; el.classList.remove('done'); el.querySelector('svg').outerHTML = H.icon('copy', 'xs'); }, 1500);
+    }, function () { H.toast('Could not copy'); });
+  });
+  document.addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-chip]');
+    if (chip) { H.form.set(chip.getAttribute('data-chip'), chip.getAttribute('data-v')); return; }
+    var multi = e.target.closest('[data-multi]');
+    if (multi) {
+      readForm();
+      var name = multi.getAttribute('data-multi'), v = multi.getAttribute('data-v');
+      var set = String(H.form.state[name] || '').split(',').filter(Boolean);
+      var i = set.indexOf(v); if (i >= 0) set.splice(i, 1); else set.push(v);
+      H.form.set(name, set.join(','));
+      return;
+    }
+    var el = e.target.closest('[data-go],[data-act]');
+    if (!el || el.disabled) return;
+    if (el.hasAttribute('data-go')) { e.preventDefault(); return H.go(el.getAttribute('data-go'), el.getAttribute('data-sub')); }
+    var a = el.getAttribute('data-act');
+    var r0 = el.getAttribute('data-row'), i0 = el.getAttribute('data-id');
+    if ((r0 && Number(r0) < 0) || (i0 && i0.indexOf('tmp') === 0)) { H.toast('Saving…'); return; }
+    if (a === 'close-sheet') { if (e.target === el) H.closeSheet(); return; }
+    if (a === 'close-sheet-btn') return H.closeSheet();
+    if (a === 'form-del') { if (!el.getAttribute('data-sure')) { el.setAttribute('data-sure', '1'); el.textContent = 'Tap again to delete'; return; } if (H.form.def && H.form.def.del) {
+      var d0 = H.form.def, r0;
+      try { r0 = d0.del(H.form.state); } catch (x) { H.$('form-err').textContent = x.message; return; }
+      if (H.form.def === d0) H.closeSheet(true); // del may open its own sheet (e.g. a choice)
+      Promise.resolve(r0).catch(function (x) { setTimeout(function () { H.toast('Not deleted: ' + (x && x.message ? x.message : 'error')); }, 50); });
+    } return; }
+    if (a === 'reload') return location.reload();
+    if (a === 'reload-all') return H.reloadAll();
+    if (a === 'retry-load') { var k = el.getAttribute('data-key'); S.error[k] = ''; return H.render(); }
+    if (H.acts[a]) H.acts[a](el, e);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.sheet) H.closeSheet(); });
+
+  // ---------- lock (code checked on the server) ----------
+  H.unlocked = function () { return !!S.token && Date.now() < S.tokenExp; };
+  H.lockLeft = function () { return H.unlocked() ? Math.max(1, Math.ceil((S.tokenExp - Date.now()) / 60000)) : 0; };
+  H.clearToken = function () {
+    S.token = null; S.tokenExp = 0; clearTimeout(S.lockTimer);
+    ['otd', 'journal', 'gratitude', 'notesList', 'letter'].forEach(function (k) { delete S.cache[k]; });
+    Object.keys(S.cache).forEach(function (k) { if (k.indexOf('priv:') === 0) delete S.cache[k]; });
+    (H.lockHooks || []).forEach(function (fn) { try { fn(); } catch (e) {} });
+  };
+  H.lockHooks = [];
+  // Run `then` when unlocked; ask for the code in a sheet if needed.
+  H.withCode = function (then) {
+    if (H.unlocked()) return then();
+    S.lockError = '';
+    S.unlocking = false; keyed = '';
+    // on a phone the system keyboard would cover the window, so the digits are in the window itself
+    if (TOUCH) { H.sheet('Enter code', codePad()); codeSync(); }
+    else H.sheet('Enter code', codeForm(), { after: function () { var i = H.$('code-input'); if (i) i.focus(); } });
+    H.withCode.then = then;
+  };
+  var keyed = '';
+  function codeLen() { return (S.cache.home && S.cache.home.codeLen) || 0; }
+  function codePad() {
+    var k = function (v, t, cls, lab) { return '<button type="button" data-ck="' + v + '"' + (cls ? ' class="' + cls + '"' : '') + (lab ? ' aria-label="' + lab + '"' : '') + '>' + t + '</button>'; }, h = '';
+    for (var i = 1; i < 10; i++) h += k(i, i);
+    return '<div class="code-box"><div class="code-dots" role="status" aria-label="No digits"></div><div class="err" role="alert"></div><div class="code-keys">' + h +
+      (codeLen() ? '<span></span>' : k('ok', 'Open', 'fn')) + k('0', '0') + k('del', H.icon('backspace'), 'fn', 'Delete') + '</div></div>';
+  }
+  function codeSync() {
+    var b = document.querySelector('.sheet .code-box'); if (!b) return;
+    var d = b.querySelector('.code-dots'), n = Math.max(codeLen() || 4, keyed.length);
+    while (d.children.length < n) d.appendChild(document.createElement('i'));
+    while (d.children.length > n) d.removeChild(d.lastChild);
+    Array.prototype.forEach.call(d.children, function (x, i) { x.className = i < keyed.length ? 'on' : ''; });
+    d.setAttribute('aria-label', H.plural(keyed.length, 'digit'));
+    b.classList.toggle('busy', !!S.unlocking);
+    b.querySelector('.err').textContent = S.lockError || '';
+  }
+  function codeKey(v) {
+    if (S.unlocking) return;
+    if (v === 'del') keyed = keyed.slice(0, -1);
+    else if (v !== 'ok' && keyed.length < 12) keyed += v;
+    if (v !== 'ok') S.lockError = '';
+    codeSync();
+    if (keyed && (v === 'ok' || keyed.length === codeLen())) codeSend(keyed);
+  }
+  document.addEventListener('pointerdown', function (e) { var b = e.target.closest && e.target.closest('[data-ck]'); if (b) { e.preventDefault(); codeKey(b.getAttribute('data-ck')); } });
+  // a click without a pointer comes from VoiceOver
+  document.addEventListener('click', function (e) { var b = e.target.closest('[data-ck]'); if (b && e.detail === 0) codeKey(b.getAttribute('data-ck')); });
+  document.addEventListener('keydown', function (e) {
+    if (!document.querySelector('.sheet .code-box')) return;
+    if (/^\d$/.test(e.key)) codeKey(e.key); else if (e.key === 'Backspace') codeKey('del'); else if (e.key === 'Enter' && keyed) { e.preventDefault(); codeKey('ok'); }
+  });
+  function codeForm() {
+    return '<form class="unlock" data-form="code"><label for="code-input" class="sr">Code</label>' +
+      '<input id="code-input" type="password" inputmode="numeric" autocomplete="off" placeholder="Code" maxlength="12">' +
+      '<button type="submit" class="btn btn-accent"' + (S.unlocking ? ' disabled' : '') + '>' + (S.unlocking ? 'Checking…' : 'Open') + '</button></form>' +
+      '<div class="err" role="alert">' + esc(S.lockError) + '</div>';
+  }
+  H.forms.code = function (form) {
+    var code = form.querySelector('input').value;
+    if (!code) return;
+    codeSend(code);
+  };
+  function codeShow() { if (document.querySelector('.sheet .code-box')) codeSync(); else if (H.$('code-input')) H.updateSheet(codeForm()); }
+  function codeSend(code) {
+    var sheet = S.sheet;
+    S.unlocking = true; S.lockError = ''; codeShow();
+    H.call('unlockApp', code).then(function (r) {
+      S.unlocking = false; S.token = r.token; S.tokenExp = Date.now() + r.minutes * 60000;
+      clearTimeout(S.lockTimer);
+      S.lockTimer = setTimeout(function () { H.clearToken(); H.render(); H.toast('Locked'); }, r.minutes * 60000);
+      keyed = '';
+      if (S.sheet !== sheet) return H.render(); // the window was closed while the code was checked
+      H.closeSheet(true);
+      var t = H.withCode.then; H.withCode.then = null;
+      H.render();
+      if (t) t();
+    }, function (e) {
+      S.unlocking = false; S.lockError = e.message || 'Wrong code'; keyed = '';
+      if (S.sheet !== sheet) return;
+      codeShow();
+      var d = document.querySelector('.sheet .code-dots'); if (d) { d.classList.remove('no'); void d.offsetWidth; d.classList.add('no'); }
+    });
+  }
+  // A private call: adds the token, re-asks the code if the server says Locked.
+  H.priv = function (fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return H.call.apply(null, [fn, S.token].concat(args)).catch(function (e) {
+      if (/Locked/.test(e.message)) { H.clearToken(); H.render(); }
+      throw e;
+    });
+  };
+  H.lockNow = function () {
+    if (S.token) H.call('lockApp', S.token).catch(function () {});
+    H.clearToken(); H.render();
+  };
+  window.addEventListener('pagehide', function () {
+    if (S.token && window.google && google.script && google.script.run) google.script.run.lockApp(S.token);
+    H.clearToken();
+  });
+  setInterval(function () { if (S.screen === 'inner' && H.unlocked()) { var el = H.$('lock-left'); if (el) el.textContent = 'Locks in ' + H.lockLeft() + ' min'; } }, 20000);
+
+  // ---------- theme ----------
+  H.applyTheme = function () {
+    var t = H.load('hwl.theme') || 'system';
+    if (t === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t);
+  };
+  H.applyTheme();
+
+  // Category colours, the same lists and rule as in Money.js: often used = main, rare and new = shades, 'Другое' = grey
+  H.COLORS = { main: ['#FF9500', '#007AFF', '#34C759', '#FF2D55', '#AF52DE', '#FFCC00', '#30B0C7', '#9A6233'], shades: ['#0F9272', '#AEBE1C', '#7FD3FF', '#D0409C', '#5856D6', '#CDB2FF', '#F2AE8C', '#9FE5B5', '#F99FCB', '#3E6FA8', '#FF3B30'], grey: '#8E8E93' };
+  H.PALETTE = H.COLORS.main.concat(H.COLORS.shades, H.COLORS.grey);
+  // first free colour for a new category; cats = [{ type, color }]
+  H.newColor = function (type, cat, cats) {
+    if (String(cat || '').trim() === 'Другое') return H.COLORS.grey;
+    var n = {}, list = H.COLORS.shades.concat(H.COLORS.main);
+    (cats || []).forEach(function (c) { if (c.type === type) { var k = String(c.color || '').toUpperCase(); n[k] = (n[k] || 0) + 1; } });
+    return list.filter(function (c) { return !n[c]; })[0] || list.slice().sort(function (a, b) { return n[a] - n[b]; })[0];
+  };
+
+  // ---------- lazy scripts (reader, map) ----------
+  var loaded = {};
+  H.script = function (src) {
+    if (loaded[src]) return loaded[src];
+    loaded[src] = new Promise(function (res, rej) {
+      var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { delete loaded[src]; rej(new Error('Could not load ' + src)); };
+      document.head.appendChild(s);
+    });
+    return loaded[src];
+  };
+
+  // ---------- suggestions while typing ----------
+  // An input with data-suggest="<name>" shows up to 6 earlier values from H.suggestSrc[name]() from the 2nd letter on.
+  // Starts of the text come first, then starts of a word, then anywhere. data-suggest-go="submit" submits its form on a pick.
+  H.suggestSrc = {};
+  var sg = { el: null, box: null, items: [], on: -1 };
+  function sgClose() { if (sg.box) sg.box.remove(); sg.box = null; sg.items = []; sg.on = -1; }
+  function sgMatches(list, q) {
+    q = q.toLowerCase();
+    var a = [], b = [], c = [];
+    for (var i = 0; i < list.length && a.length < 6; i++) {
+      var t = String(list[i]), l = t.toLowerCase();
+      if (l === q) continue;
+      var k = l.indexOf(q);
+      if (k === 0) a.push(t); else if (k > 0 && /[\s\-(«"',.]/.test(l.charAt(k - 1))) b.push(t); else if (k > 0) c.push(t);
+    }
+    return a.concat(b, c).slice(0, 6);
+  }
+  function sgShow(el) {
+    var src = H.suggestSrc[el.getAttribute('data-suggest')], q = el.value.trim();
+    var list = q.length >= 2 && src ? sgMatches(src() || [], q) : [];
+    if (!list.length) return sgClose();
+    sg.el = el; sg.items = list; sg.on = -1;
+    if (!sg.box) {
+      sg.box = document.createElement('div'); sg.box.className = 'sugg'; sg.box.setAttribute('role', 'listbox');
+      sg.box.addEventListener('pointerdown', function (e) { var b = e.target.closest('[data-i]'); if (!b) return; e.preventDefault(); sgPick(Number(b.getAttribute('data-i'))); });
+      document.body.appendChild(sg.box);
+    }
+    var ql = q.toLowerCase();
+    sg.box.innerHTML = list.map(function (t, i) {
+      var k = t.toLowerCase().indexOf(ql);
+      return '<button type="button" role="option" data-i="' + i + '">' + esc(t.slice(0, k)) + '<b>' + esc(t.slice(k, k + q.length)) + '</b>' + esc(t.slice(k + q.length)) + '</button>';
+    }).join('');
+    sgPlace();
+  }
+  function sgPlace() {
+    if (!sg.box || !sg.el) return;
+    var r = sg.el.getBoundingClientRect(), below = window.innerHeight - r.bottom;
+    sg.box.style.left = Math.max(8, r.left) + 'px'; sg.box.style.width = r.width + 'px';
+    if (below < 220 && r.top > below) { sg.box.style.top = ''; sg.box.style.bottom = (window.innerHeight - r.top + 4) + 'px'; }
+    else { sg.box.style.bottom = ''; sg.box.style.top = (r.bottom + 4) + 'px'; }
+  }
+  function sgPick(i) {
+    var el = sg.el, t = sg.items[i]; if (!el || t == null) return;
+    sgClose(); sg.skip = true;
+    el.value = t;
+    el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+    if (el.getAttribute('data-suggest-go') === 'submit' && el.form) { if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); }
+    sg.skip = false; sgClose();
+  }
+  document.addEventListener('input', function (e) { if (!sg.skip && e.target.getAttribute && e.target.hasAttribute('data-suggest')) sgShow(e.target); });
+  document.addEventListener('focusout', function (e) { if (e.target === sg.el) setTimeout(function () { if (document.activeElement !== sg.el) sgClose(); }, 150); });
+  document.addEventListener('keydown', function (e) {
+    if (!sg.box || e.target !== sg.el) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sg.on = (sg.on + (e.key === 'ArrowDown' ? 1 : -1) + sg.items.length) % sg.items.length; Array.prototype.forEach.call(sg.box.children, function (b, i) { b.classList.toggle('on', i === sg.on); }); }
+    else if (e.key === 'Enter' && sg.on >= 0) { e.preventDefault(); sgPick(sg.on); }
+    else if (e.key === 'Escape') { e.stopPropagation(); sgClose(); }
+  }, true);
+  window.addEventListener('resize', sgPlace);
+  document.addEventListener('scroll', function () { if (sg.box && !sg.el.isConnected) sgClose(); else sgPlace(); }, true);
+
+  // ---------- boot ----------
+  H.boot = function () {
+    H.render(); // uses saved data if any, and refreshes it
+    var first = S.loading.home || Promise.resolve();
+    first.then(function () {
+      var ym = H.today().slice(0, 7);
+      var pre = [['plan', 'getPlan', []], ['cal:' + ym, 'getCalendar', [ym]], ['finance', 'getFinance', []], ['bills:' + ym, 'getBills', [ym]], ['track:' + ym, 'getTrack', [ym]], ['library', 'getLibrary', []], ['inner', 'getInner', []], ['study', 'getStudy', []],
+        ['excerpts', 'getExcerpts', []], ['settings', 'getSettings', []]];
+      pre.forEach(function (x, i) {
+        setTimeout(function () { if (!S.fresh[x[0]] && !S.loading[x[0]]) { if (!S.cache[x[0]]) { var o = kept(x[0]); if (o) S.cache[x[0]] = o; } H.data(x[0], x[1], x[2], true).then(function () { if (S.screen !== 'home') quietRefresh(); }, function () {}); } }, 300 * i);
+      });
+    }, function () {});
+  };
+})();
+</script>

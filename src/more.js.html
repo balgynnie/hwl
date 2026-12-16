@@ -1,0 +1,184 @@
+<script>
+// hwl - Settings (7.11), quick add "+" (6), finance import panel
+(function () {
+  'use strict';
+  var S = H.S, esc = H.esc;
+
+  // ---------- quick add ----------
+  var T = {
+    expense: ['Expense', 'money', function () { H.opForm('Expense'); }], income: ['Income', 'money', function () { H.opForm('Income'); }], transfer: ['Transfer', 'transfer', function () { H.opForm('Transfer'); }],
+    task: ['Task', 'check', function () { H.taskForm(null, { due: H.today() }); }], event: ['Event', 'plan', function () { H.eventForm(); }], habit: ['Habit', 'track', function () { H.habitForm(null, H.today()); }],
+    diary: ['Diary', 'pen', function () { H.journalForm('diary'); }], dream: ['Dream', 'moon', function () { H.journalForm('dream'); }],
+    letter: ['Letter', 'mail', function () { H.letterForm(); }], man: ['Gratitude', 'heart', function () { H.gratitudeForm(); }], manifest: ['Manifestation', 'sparkle', function () { H.manifestForm(); }],
+    movie: ['Movie', 'film', function () { H.movieForm(); }], book: ['Book or material', 'book', function () { H.bookForm(); }], recipe: ['Recipe', 'food', function () { H.recipeForm(); }],
+    workout: ['Workout', 'dumbbell', function () { H.workoutForm(); }], country: ['Country', 'globe', function () { H.countryForm(); }],
+    bookmark: ['Bookmark', 'bookmark', function () { H.bookmarkForm(); }]
+  };
+  // "+" shows only what belongs to the open section
+  var BY_SCREEN = {
+    home: ['diary', 'dream'], money: ['expense', 'income', 'transfer'], plan: ['task', 'event', 'habit'], study: ['task', 'event'],
+    track: ['habit'], library: ['book', 'movie', 'recipe', 'workout', 'country', 'bookmark'], inner: ['diary', 'dream', 'letter', 'man', 'manifest'],
+    settings: ['expense', 'income', 'transfer', 'task', 'event', 'diary', 'dream']
+  };
+  var shown = [];
+  H.act('add', function () {
+    var keys = BY_SCREEN[H.S.screen] || BY_SCREEN.home;
+    if (keys.length === 1) return T[keys[0]][2]();
+    shown = keys.map(function (k) { return T[k]; });
+    H.sheet('Add', '<div class="tiles' + (shown.length <= 3 ? ' few' : '') + '">' + shown.map(function (t, i) {
+      return '<button type="button" class="tile" data-act="tile" data-i="' + i + '">' + H.icon(t[1]) + '<span>' + esc(t[0]) + '</span></button>';
+    }).join('') + '</div>', { wide: true });
+  });
+  H.act('tile', function (el) { var t = shown[Number(el.getAttribute('data-i'))]; H.closeSheet(true); setTimeout(t[2], 10); });
+
+  // ---------- settings ----------
+  function settingForm(key, label, type, value, hint) {
+    H.form({
+      title: label,
+      fields: [{ name: 'v', label: label, type: type || 'text', value: value == null ? '' : value, autofocus: true }],
+      note: hint ? function () { return esc(hint); } : null,
+      submit: function (s) { return H.save('saveSetting', [key, s.v], { refresh: ['settings', 'home', 'finance'], patch: function () {
+        H.patch('settings', function (d) { d.settings[key] = s.v; });
+        if (/^rate/.test(key)) H.financeChange(function (f, d) { d.rates[key.slice(4)] = Number(s.v) || 0; });
+      } }); }
+    });
+  }
+  function accountForm(a) {
+    a = a || {};
+    H.form({
+      title: a.name || 'New account',
+      fields: [
+        { name: 'name', label: 'Name', value: a.name || '', autofocus: !a.name },
+        { name: 'currency', label: 'Currency', type: 'chips', options: ['KZT', 'USD', 'EUR'], value: a.currency || 'KZT' },
+        { name: 'start', label: 'Starting balance', type: 'amount', value: '', show: function () { return !a.name; } },
+        { name: 'active', label: 'Active (shown in Money and forms)', type: 'check', value: a.active !== false }
+      ],
+      submit: function (s) {
+        return H.save('saveAccount', [{ origName: a.name, name: s.name, currency: s.currency, start: s.start, active: s.active }], { refresh: ['settings', 'home', 'finance'], patch: function () {
+          var name = String(s.name || '').trim() || a.name;
+          // two accounts becoming one are joined by the sheet, the rest shows at once
+          if (!name || (name !== a.name && S.cache.settings.accounts.some(function (q) { return q.name === name; }))) return;
+          var o = { name: name, currency: s.currency, active: !!s.active }, put = function (L, extra) { var x = a.name && L.filter(function (q) { return q.name === a.name; })[0]; if (x) Object.assign(x, o); else L.push(Object.assign({}, o, extra)); };
+          var n0 = Number(String(s.start || '').replace(/\s/g, '').replace(',', '.')) || 0, was = a.name;
+          H.financeChange(function (f, d) { if (was && was !== name) f.list.forEach(function (x) { if (x.account === was) x.account = name; if (x.to === was) x.to = name; }); put(d.accounts, { start: n0 }); });
+          H.patch('settings', function (d) { put(d.accounts, { balance: n0 }); });
+        } });
+      }
+    });
+  }
+  function categoryForm(c, all) {
+    c = c || {};
+    var subs = (all || []).filter(function (x) { return x.type === c.type && x.cat === c.cat && x.sub; }).map(function (x) { return { orig: x.sub, name: x.sub }; });
+    var added = [], first = c.cat ? '' : H.newColor('Expense', '', all); // a colour nobody picked follows the rule for the chosen type
+    H.form({
+      title: c.cat || 'New category',
+      fields: [
+        { name: 'type', label: 'Type', type: 'chips', options: ['Expense', 'Income'], value: c.type || 'Expense', show: function () { return !c.cat; } },
+        { name: 'cat', label: 'Name', value: c.cat || '', autofocus: !c.cat },
+        { name: 'color', type: 'color', value: c.color || first || '#8E8E93' },
+        { name: 'subs', type: 'html', html: function () {
+          return '<div class="lab">Subcategories</div><div class="tpl">' +
+            subs.map(function (x, i) { return '<input aria-label="Subcategory" data-sub="' + i + '" value="' + esc(x.name) + '">'; }).join('') +
+            added.map(function (x, i) { return '<input aria-label="New subcategory" data-new="' + i + '" value="' + esc(x) + '" placeholder="New subcategory">'; }).join('') +
+            '</div><button type="button" class="link" data-act="sub-add">' + H.icon('plus', 'xs') + 'Add subcategory</button>';
+        } }
+      ],
+      bind: function (form) {
+        Array.prototype.forEach.call(form.querySelectorAll('[data-sub]'), function (el) { el.addEventListener('input', function () { subs[Number(el.getAttribute('data-sub'))].name = el.value; }); });
+        Array.prototype.forEach.call(form.querySelectorAll('[data-new]'), function (el) { el.addEventListener('input', function () { added[Number(el.getAttribute('data-new'))] = el.value; }); });
+      },
+      submit: function (s) {
+        if (first && s.color === first) s.color = H.newColor(s.type, s.cat, all);
+        return H.save('saveCategoryFull', [{ type: c.type || s.type, origCat: c.cat || '', cat: s.cat, color: s.color, subs: subs, newSubs: added }], { refresh: ['settings', 'finance'], patch: function () {
+          var type = c.type || s.type, was = c.cat || '', name = String(s.cat || '').trim(); if (!name) return;
+          var ren = {}; subs.forEach(function (x) { var n = String(x.name || '').trim(); ren[x.orig] = n || x.orig; });
+          var fix = function (L) {
+            if (was) L.forEach(function (x) { if (x.type === type && x.cat === was) { x.cat = name; x.color = s.color; if (x.sub) x.sub = ren[x.sub] || x.sub; } });
+            else L.push({ type: type, cat: name, sub: '', color: s.color, row: H.tmpRow() });
+            added.forEach(function (n) { n = String(n || '').trim(); if (n) L.push({ type: type, cat: name, sub: n, color: s.color, row: H.tmpRow() }); });
+          };
+          H.financeChange(function (f, d) { if (was) f.list.forEach(function (x) { if (x.type === type && x.cat === was) { x.cat = name; if (x.sub) x.sub = ren[x.sub] || x.sub; } }); fix(d.cats); });
+          H.patch('settings', function (d) { fix(d.categories); });
+        } });
+      }
+    });
+    H.act('sub-add', function () { added.push(''); H.form.redraw(); var n = document.querySelectorAll('[data-new]'); if (n.length) n[n.length - 1].focus(); });
+  }
+
+  function importPanel() {
+    var imp = S.cache.importStatus;
+    if (!imp) { if (!S.loading.importStatus) H.data('importStatus', 'importStatus').then(H.refresh, function () {}); return ''; }
+    var rep = S.importReport;
+    if ((imp.done || !imp.available) && !rep) return '';
+    var body = '';
+    if (!imp.done) body = '<p class="small">' + imp.rows + ' operations are ready: categories, accounts and transfers, exactly as they were. Balance corrections and the first "Изначальная сумма" rows are left out.</p>' +
+      '<button type="button" class="btn btn-accent" data-act="run-import"' + (S.importing ? ' disabled' : '') + '>' + (S.importing ? 'Importing… (about a minute)' : 'Import finance history') + '</button>';
+    if (rep) {
+      body += '<div class="strong" style="color:' + (rep.ok ? 'var(--ok-text)' : 'var(--late-text)') + '">' + (rep.ok ? 'Import checked: all numbers match the source file.' : 'Some numbers differ from the source file.') + '</div>' +
+        rep.lines.map(function (l) { return '<div class="row-between small"><span>' + esc(l.k) + '</span><span>' + esc(String(l.got)) + (l.ok ? '' : ' (expected ' + esc(String(l.want)) + ')') + '</span></div>'; }).join('') +
+        '<h3 class="small strong">Balances now</h3>' + Object.keys(rep.balances).map(function (k) { return '<div class="row-between small"><span>' + esc(k) + '</span><span>' + esc(String(rep.balances[k])) + '</span></div>'; }).join('') +
+        (rep.flags && rep.flags.length ? '<h3 class="small strong">Transfers to check</h3>' : '') + (rep.flags || []).map(function (f) {
+          return '<div class="small">' + esc(f[0] + ' ' + f[1] + ' · ' + f[2] + ' → ' + f[3] + ' · ' + f[4] + ' ' + f[5] + ' → ' + f[6] + ' ' + f[7] + ' · ' + f[8]) + '</div>';
+        }).join('');
+    }
+    return H.sec('Finance import', '', '<div class="card gray">' + body + '</div>');
+  }
+  H.act('run-import', function () {
+    S.importing = true; H.render();
+    H.call('runFinanceImport').then(function (r) {
+      S.importing = false; S.importReport = r; H.invalidate('importStatus', 'home', 'settings', 'finance');
+      H.render(); H.toast(r.ok ? 'Imported' : 'Imported, check the numbers');
+    }, function (e) { S.importing = false; H.render(); H.toast('Import failed: ' + e.message); });
+  });
+
+  H.screens.settings = {
+    view: function () {
+      var d = H.wait('settings', 'getSettings');
+      var head = H.head('Settings', '', window.innerWidth < 900 ? ['inner', 'Inner'] : null);
+      if (!d) return head + H.loadingView('settings');
+      var s = d.settings, theme = H.load('hwl.theme') || 'system';
+      var row = function (act, label, value, extra) { return '<button type="button" class="nav-row plain" data-act="' + act + '"' + (extra || '') + '><span class="grow t3">' + esc(label) + '</span><span class="small">' + esc(value) + '</span>' + H.icon('next', 'sm chev') + '</button>'; };
+      var general = H.sec('General', '', '<div class="row-between pad-y"><span class="t3">Theme</span>' + H.seg('set-theme', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], theme) + '</div>' +
+        '<div class="row-between pad-y"><span class="t3">Language</span>' + H.seg('set-lang', [['kz', 'Қазақша'], ['en', 'English'], ['ru', 'Русский']], H.lang()) + '</div>' +
+        row('set', 'Time zone', s.timezone, ' data-k="timezone"') +
+        row('set', 'Reading goal, hours a month', s.readingGoalHoursPerMonth, ' data-k="readingGoalHoursPerMonth"') +
+        row('set', 'Minutes of reading for the habit', s.readingMinutesForHabit, ' data-k="readingMinutesForHabit"') +
+        row('set', 'Lock after, minutes', s.lockMinutes, ' data-k="lockMinutes"') +
+        row('set', 'University calendar link (iCal)', s.moodleIcalUrl ? 'set' : 'not set', ' data-k="moodleIcalUrl"'));
+      var rates = H.sec('Exchange rates', '', row('set', '1 USD in tenge', s.rateUSD ? Number(s.rateUSD).toFixed(2) : '—', ' data-k="rateUSD"') + row('set', '1 EUR in tenge', s.rateEUR ? Number(s.rateEUR).toFixed(2) : '—', ' data-k="rateEUR"'));
+      var acc = H.sec('Accounts', '<button type="button" class="link" data-act="acc-new">Add</button>', d.accounts.map(function (a, i) {
+        return '<div class="item"><button type="button" class="grow plain" data-act="acc-edit" data-v="' + esc(a.name) + '"><div class="t3' + (a.active ? '' : ' done-text') + '">' + esc(a.name) + '</div><div class="small">' + esc(a.currency + (a.active ? '' : ' · archived')) + ' · ' + H.money(a.balance, a.currency) + '</div></button>' +
+          '<button type="button" class="icon-btn" data-act="acc-move" data-i="' + i + '" data-v="-1" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>' + H.icon('up') + '</button>' +
+          '<button type="button" class="icon-btn" data-act="acc-move" data-i="' + i + '" data-v="1" aria-label="Move down"' + (i === d.accounts.length - 1 ? ' disabled' : '') + '>' + H.icon('down') + '</button></div>';
+      }).join('') || H.empty('No accounts'));
+      var cats = H.sec('Categories', '<button type="button" class="link" data-act="cat-new">Add</button>', ['Expense', 'Income'].map(function (t) {
+        var list = d.categories.filter(function (c) { return c.type === t && !c.sub; });
+        return '<div class="group-h">' + t + '</div>' + list.map(function (c) {
+          var subs = d.categories.filter(function (x) { return x.type === t && x.cat === c.cat && x.sub; }).map(function (x) { return x.sub; });
+          return '<button type="button" class="item plain" data-act="cat-edit" data-row="' + c.row + '"><span class="dot lg" style="background:' + c.color + '"></span><div class="grow"><div class="t3">' + esc(c.cat) + '</div>' + (subs.length ? '<div class="small">' + esc(subs.join(', ')) + '</div>' : '') + '</div></button>';
+        }).join('');
+      }).join(''));
+      var exp = H.sec('Export', '', '<a class="btn btn-dark" href="' + esc(d.exportUrl) + '" target="_blank" rel="noopener">' + H.icon('down', 'sm') + 'Download the spreadsheet (.xlsx)</a>');
+      return head + H.cols([importPanel(), general, rates, acc, cats, exp], 'aaaaba', 'even');
+    }
+  };
+  H.act('set-lang', function (el) { H.setLang(el.getAttribute('data-v')); });
+  H.act('set-theme', function (el) { H.store('hwl.theme', el.getAttribute('data-v')); H.applyTheme(); H.render(); });
+  H.act('set', function (el) {
+    var k = el.getAttribute('data-k'), s = S.cache.settings.settings;
+    var labels = { timezone: ['Time zone', 'text', 'For example Europe/London or Asia/Almaty'], readingGoalHoursPerMonth: ['Reading goal, hours a month', 'number'], readingMinutesForHabit: ['Minutes of reading for the habit', 'number'],
+      lockMinutes: ['Lock after, minutes', 'number'], moodleIcalUrl: ['University calendar link (iCal)', 'url', 'Calendar export link from the university portal. Deadlines are added every morning.'], rateUSD: ['1 USD in tenge', 'number'], rateEUR: ['1 EUR in tenge', 'number'] };
+    var l = labels[k];
+    settingForm(k, l[0], l[1], s[k], l[2]);
+  });
+  H.act('acc-new', function () { accountForm(); });
+  H.act('acc-edit', function (el) { var n = el.getAttribute('data-v'); accountForm(S.cache.settings.accounts.filter(function (a) { return a.name === n; })[0]); });
+  H.act('acc-move', function (el) {
+    var list = S.cache.settings.accounts, i = Number(el.getAttribute('data-i')), j = i + Number(el.getAttribute('data-v'));
+    var t = list[i]; list[i] = list[j]; list[j] = t; H.render();
+    H.save('reorderAccounts', [list.map(function (a) { return a.name; })], { refresh: ['finance'] });
+  });
+  H.act('cat-new', function () { categoryForm(null, S.cache.settings.categories); });
+  H.act('cat-edit', function (el) { var r = Number(el.getAttribute('data-row')); categoryForm(S.cache.settings.categories.filter(function (c) { return c.row === r; })[0], S.cache.settings.categories); });
+})();
+</script>

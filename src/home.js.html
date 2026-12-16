@@ -1,0 +1,155 @@
+<script>
+// hwl - Home screen (section 7.1)
+(function () {
+  'use strict';
+  var S = H.S, esc = H.esc;
+  var st = { filter: 'all', day: null, composing: false, sending: false, otd: { show: false, year: null, data: null, loading: false } };
+
+  // num = the number shown (counts up when it changes), fmt = how to show it ('#%')
+  function ring(label, num, fmt, frac, color, track, size, sw, fs) {
+    var C = 2 * Math.PI * 42, f = Math.max(0, Math.min(frac || 0, 1)), k = 'ring:' + label;
+    var val = num == null ? '–' : fmt.replace('#', num);
+    return '<div class="ring"><div class="ring-box" style="width:' + size + 'px;height:' + size + 'px">' +
+      '<svg width="' + size + '" height="' + size + '" viewBox="0 0 100 100" aria-hidden="true">' +
+      '<circle cx="50" cy="50" r="42" fill="none" stroke="var(' + track + ')" stroke-width="' + sw + '"/>' +
+      '<circle class="ring-arc" data-k="' + k + ':arc" data-f="' + f + '" data-c="' + C + '" cx="50" cy="50" r="42" fill="none" stroke="var(' + color + ')" stroke-width="' + sw + '" stroke-linecap="round" stroke-dasharray="' + (C * f) + ' ' + C + '" transform="rotate(-90 50 50)"' + (f > 0 ? '' : ' style="opacity:0"') + '/>' +
+      '</svg><div class="ring-val" style="font-size:' + fs + 'px"><span data-k="' + k + ':n" data-fmt="' + fmt + '"' + (num == null ? '' : ' data-n="' + num + '"') + '>' + esc(val) + '</span></div></div><div class="ring-label">' + label + '</div></div>';
+  }
+
+  function summaryText(d) {
+    var s = d.summary, parts = [], td = d.days && d.days[d.today];
+    var open = td ? (td.tasks || []).concat(td.study || []).filter(function (x) { return !x.done; }).length : s.openTasks;
+    var loc = H.homeSummary(open, s.nextEvent, s.birthday);
+    if (loc) return loc;
+    parts.push(open ? H.plural(open, 'task') + ' left' : 'No tasks left');
+    if (s.nextEvent) parts.push(s.nextEvent.time ? s.nextEvent.title + ' at ' + s.nextEvent.time : s.nextEvent.title + ' today');
+    if (s.birthday) parts.push(s.birthday.name + "'s birthday " + H.inDays(s.birthday.days));
+    if (parts.length === 1) return parts[0] + '.';
+    return parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] + '.';
+  }
+
+  function monthCard(d) {
+    var m = d.month;
+    var rtx = H.lang() === 'kz' ? ' рет' : '', rt = rtx ? ' data-fmt="# рет"' : '';
+    var rd = m.readingHours, rdNum = rd < 10 ? rd : Math.round(rd), rdTxt = rdNum + H.pick(' h', ' ч', ' сағ');
+    return '<section class="card" aria-label="' + esc(m.name) + ' review">' +
+      '<div class="card-h"><h2 class="card-t">' + esc(m.name) + '</h2>' +
+      (m.habitsDelta != null ? '<span class="small strong" style="color:' + (m.habitsDelta >= 0 ? 'var(--ok-text)' : 'var(--late-text)') + '">' + (m.habitsDelta >= 0 ? '+' : '−') + '<span data-k="h-delta" data-n="' + Math.abs(m.habitsDelta) + '" data-fmt="#">' + Math.abs(m.habitsDelta) + '</span>% vs last month</span>' : '') +
+      '</div><div class="rings">' +
+      ring('Tasks', m.tasksPct, '#%', (m.tasksPct || 0) / 100, '--blue', '--ring-blue', 80, 10, 18) +
+      ring('Habits', m.habitsPct, '#%', (m.habitsPct || 0) / 100, '--green', '--ring-green', 112, 9, 28) +
+      ring('Reading', rdNum, H.pick('# h', '# ч', '# сағ'), m.readingGoal ? rd / m.readingGoal : 0, '--purple', '--ring-purple', 80, 10, 18) +
+      '</div><div class="stats">' +
+      '<div><b data-k="st-diary" data-n="' + m.diaryDays + '"' + rt + '>' + m.diaryDays + rtx + '</b><span>' + H.pick('diary days', 'дней с дневником', 'күнделік жаздым') + '</span></div>' +
+      '<div><b data-k="st-gym" data-n="' + m.gymVisits + '"' + rt + '>' + m.gymVisits + rtx + '</b><span>' + H.pick('gym visits', 'походов в зал', 'фитнеске бардым') + '</span></div>' +
+      '<div><b>' + rdTxt + '</b><span>' + H.pick('of reading', 'чтения', 'кітап оқыдым') + '</span></div>' +
+      '</div></section>';
+  }
+
+  // a square with days left: exam, birthday or payment (a payment never shows its sum here)
+  function square(color, go, sub, label, days, name, date) {
+    return '<button type="button" class="w w-sq ' + color + '" data-go="' + go + '"' + (sub ? ' data-sub="' + sub + '"' : '') + '><span class="w-t">' + label + '</span>' +
+      (days === 0 ? '<span><span class="big">Today</span></span>' : '<span><span class="big">' + days + '</span><span class="u"> ' + H.pick(days === 1 ? 'day' : 'days', H.ruForm(days, ['день', 'дня', 'дней']), 'күн') + '</span></span>') +
+      '<span class="w-text">' + esc(name) + '<br><span class="s2">' + esc(date) + '</span></span></button>';
+  }
+
+  function onThisDayCard(o) {
+    var o2 = st.otd;
+    var top = '<div class="w-row"><div class="grow"><h2 class="w-t" id="h-otd">On this day · ' + esc(o.year) + '</h2>' +
+      '<div class="s2 w-sub">' + H.plural(o.words, 'word') + (o.years > 1 ? ' · longest of ' + o.years + ' years' : '') +
+      (o.dreams ? ' · +' + H.plural(o.dreams, 'dream') : '') + '</div></div>' +
+      (o2.show && o2.data ? '<button type="button" class="btn btn-purple" data-act="otd-hide">Hide again</button>'
+        : '<button type="button" class="btn btn-purple" data-act="otd-open">' + H.icon(H.unlocked() ? 'unlock' : 'lock', 'sm') + (H.unlocked() ? 'Open' : 'Open with code') + '</button>') + '</div>';
+    var body = '';
+    if (o2.show) {
+      if (o2.loading || !o2.data) body = '<div class="s2">Loading…</div>';
+      else {
+        var years = [{ year: o.year, words: o.words, dreams: o.dreams }].concat(o.others || []);
+        if (years.length > 1) body += '<div class="chips" role="group" aria-label="Year">' + years.map(function (y) {
+          return '<button type="button" class="chip" data-act="otd-year" data-v="' + y.year + '" aria-pressed="' + (y.year === o2.year) + '">' + y.year + ' · ' + H.plural(y.words, 'word') + (y.dreams ? ' · +' + H.plural(y.dreams, 'dream') : '') + '</button>';
+        }).join('') + '</div>';
+        body += '<div class="s2 small">' + esc(H.fmtLong(o2.data.date)) + '</div>';
+        body += o2.data.diary.map(function (t) { return '<p class="entry">' + esc(t) + '</p>'; }).join('');
+        if (o2.data.dreams.length) body += '<h3 class="w-t">' + (o2.data.dreams.length === 1 ? 'Dream' : 'Dreams') + '</h3>' + o2.data.dreams.map(function (t) { return '<p class="entry">' + esc(t) + '</p>'; }).join('');
+      }
+    }
+    return '<section class="w full w-purple" aria-labelledby="h-otd">' + top + body + '</section>';
+  }
+
+  function widgets(d) {
+    var h = '';
+    if (d.letterToday) {
+      h += '<section class="w full w-blue"><div class="w-row"><span class="env">' + H.icon('mail') + '</span><div class="grow"><h2 class="w-t">Letter</h2>' +
+        '<div class="note-text">' + esc(H.pick('A letter from ' + H.fmtLong(d.letterToday.written) + ' has arrived', 'Пришло письмо от ' + H.fmtLong(d.letterToday.written), H.lang() === 'kz' ? H.kzDate(d.letterToday.written, 'loc') + ' жазылған хат келді' : '')) + '</div></div></div>' +
+        (st.letter ? '<p class="entry">' + esc(st.letter) + '</p>' : '<button type="button" class="btn btn-dark" data-act="home-letter" data-row="' + d.letterToday.row + '">' + H.icon('lock', 'sm') + 'Open</button>') + '</section>';
+    }
+    // two squares, never a gap: exam, birthday, and the next payment when one of them is missing
+    var sq = [], p = d.payment;
+    if (d.exam) sq.push(square('w-orange', 'study', '', 'Exam', d.exam.days, d.exam.title, H.fmtDate(d.exam.date) + (d.exam.time ? ', ' + d.exam.time : '')));
+    if (d.birthday) sq.push(square('w-pink', 'plan', 'birthdays', 'Birthday', d.birthday.days, d.birthday.name, d.birthday.day + ' ' + d.birthday.month));
+    if (p && sq.length < 2) sq.push(square('w-green', 'money', '', 'Payment', p.days, p.name, Number(p.date.slice(8, 10)) + ' ' + H.MONTHS[Number(p.date.slice(5, 7)) - 1]));
+    h += sq.length === 1 ? sq[0].replace('w w-sq', 'w w-sq one') : sq.join('');
+    if (d.onThisDay) h += onThisDayCard(d.onThisDay);
+    return '<section class="widgets" aria-label="Widgets">' + h + '</section>';
+  }
+
+  // ---------- Today block ----------
+  function dayData(d) { return d.days[st.day || d.today] || { events: [], tasks: [], study: [], habits: [] }; }
+  function todayCard(d) {
+    var sel = st.day || d.today, isToday = sel === d.today, day = dayData(d);
+    var title = isToday ? 'Today' : H.wd(sel) + ', ' + H.fmtDate(sel, false);
+    var days = d.week.map(function (x) {
+      var dd = d.days[x.ymd], pct = dd ? H.dayPct(dd) : x.pct;
+      var dot = pct == null ? '' : (pct >= 80 ? 'var(--green)' : (pct >= 40 ? 'var(--orange)' : ''));
+      return '<button type="button" class="day" data-act="pick-day" data-v="' + x.ymd + '" aria-pressed="' + (x.ymd === sel) + '" aria-label="' + (x.ymd === d.today ? 'Today' : x.wd + ' ' + x.num) + (pct != null ? ', ' + pct + '% of habits' : '') + '">' +
+        '<span class="wd">' + (x.ymd === d.today ? 'Today' : x.wd) + '</span><span class="n">' + x.num + '</span><span class="dot"' + (dot ? ' style="background:' + dot + '"' : '') + '></span></button>';
+    }).join('');
+    return '<section class="card today" aria-labelledby="h-today">' +
+      '<div class="today-h"><h2 id="h-today">' + esc(title) + '</h2>' + H.seg('home-filter', [['all', 'All'], ['events', 'Events'], ['tasks', 'Tasks']], st.filter) + '</div>' +
+      '<div class="days" role="group" aria-label="Choose a day">' + days + '</div>' + H.dayList(day, sel, 'home', st.filter) + '</section>';
+  }
+
+  H.screens.home = {
+    view: function () {
+      var d = H.wait('home', 'getBootstrap');
+      if (!d) return H.loadingView('home');
+      var head = H.wide() ? H.bar('<div><h1 class="screen-title">' + esc(d.greeting) + ', ' + esc(H.myName(d.name)) + '</h1><p class="small">' + esc(H.dateLine(d.today) || d.dateLine.replace(/[A-Z]+/g, function (w) { return w.charAt(0) + w.slice(1).toLowerCase(); })) + ' · ' + esc(summaryText(d)) + '</p></div>') : '<header class="head"><div><div class="dateline"><b>hwl</b> · ' + esc(H.dateLine(d.today) ? H.dateLine(d.today).toUpperCase() : d.dateLine) + '</div>' +
+        '<h1 class="title">' + esc(d.greeting) + ', ' + esc(H.myName(d.name)) + '</h1></div>' +
+        '<div class="head-r">' + H.refreshBtn() +
+        '<button type="button" class="avatar" data-go="inner" aria-label="Inner and People">' + esc(H.myName(d.name).charAt(0)) + '</button></div></header>' +
+        '<p class="summary">' + esc(summaryText(d)) + '</p>';
+      return head + '<div class="home-grid"><div class="g-review">' + monthCard(d) + '</div><div class="g-widgets">' + widgets(d) + '</div><div class="g-today">' + todayCard(d) + '</div></div>';
+    },
+    after: function () {}
+  };
+
+  function reloadHome() { H.data('home', 'getBootstrap', [], true).then(H.refresh, function () {}); }
+  H.reloadHome = reloadHome;
+
+  H.act('home-filter', function (el) { st.filter = el.getAttribute('data-v'); H.render(); });
+  H.act('pick-day', function (el) { st.day = el.getAttribute('data-v'); H.render(); });
+
+  // On this day (text only after the code)
+  function loadOtd(year) {
+    st.otd.year = year; st.otd.loading = true; st.otd.data = null; H.render();
+    H.priv('getOnThisDay', year).then(function (r) { st.otd.loading = false; st.otd.data = r; H.render(); }, function (e) {
+      st.otd.loading = false; st.otd.show = false; H.render(); if (!/Locked/.test(e.message)) H.toast('Could not open', function () { loadOtd(year); });
+    });
+  }
+  H.act('otd-open', function () {
+    var o = S.cache.home && S.cache.home.onThisDay; if (!o) return;
+    H.withCode(function () { st.otd.show = true; loadOtd(st.otd.year || o.year); });
+  });
+  H.act('otd-hide', function () { st.otd = { show: false, year: null, data: null, loading: false }; H.render(); });
+  H.act('otd-year', function (el) { if (H.unlocked()) loadOtd(el.getAttribute('data-v')); else H.withCode(function () { loadOtd(el.getAttribute('data-v')); }); });
+
+  H.lockHooks.push(function () { st.otd = { show: false, year: null, data: null, loading: false }; st.letter = null; });
+
+  H.act('home-letter', function (el) {
+    var row = el.getAttribute('data-row');
+    H.withCode(function () {
+      H.priv('readLetter', row).then(function (r) { st.letter = r.text; H.render(); }, function (e) { H.toast(e.message); });
+    });
+  });
+})();
+</script>

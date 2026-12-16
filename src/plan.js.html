@@ -1,0 +1,713 @@
+<script>
+// hwl - Plan (tasks, projects, events) and Study screens (sections 7.2, 7.3)
+(function () {
+  'use strict';
+  var S = H.S, esc = H.esc;
+  var st = { project: null, showDone: false };
+  var AREA_TAG = { Work: 'tag-blue', Personal: 'tag-green', Study: 'tag-orange' };
+
+  // ---------- repeat picker (shared by tasks and events) ----------
+  var WD = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+  function repeatKind(r) {
+    if (!r) return '';
+    if (r === 'daily') return 'daily';
+    if (r === 'every:2:d') return 'e2';
+    if (r === 'every:3:d') return 'e3';
+    if (/^weekly:/.test(r)) return 'weekly';
+    if (/^monthly:/.test(r)) return 'monthly';
+    if (/^yearly:/.test(r)) return 'yearly';
+    return 'custom';
+  }
+  // Repeat is folded behind one button; opened, it shows the rule and when it ends.
+  H.repeatFields = function (dateField) {
+    var on = function (s) { return s.showRepeat === '1' || !!s.rkind; };
+    return [
+      { name: 'rtoggle', type: 'html', show: function (s) { return !on(s); }, html: function () { return '<button type="button" class="chip" data-chip="showRepeat" data-v="1">' + H.icon('repeat', 'xs') + 'Repeat</button>'; } },
+      { name: 'rkind', label: 'Repeat', type: 'chips', options: [['', 'No'], ['daily', 'Every day'], ['e2', 'Every 2 days'], ['e3', 'Every 3 days'], ['weekly', 'Weekly on...'], ['monthly', 'Monthly'], ['yearly', 'Yearly'], ['custom', 'Custom']], show: on },
+      { name: 'rdays', label: 'Days of the week', type: 'multi', options: WD.map(function (w) { return [w, w.charAt(0) + w.slice(1).toLowerCase()]; }), show: function (s) { return s.rkind === 'weekly'; } },
+      { name: 'rcustom', label: 'Rule (every:N:d, every:N:w:MON, monthly:last...)', show: function (s) { return s.rkind === 'custom'; } },
+      { name: 'until', label: 'Repeat until', type: 'date', show: function (s) { return !!s.rkind; } }
+    ];
+  };
+  H.repeatValue = function (s, dateField) {
+    var d = s[dateField];
+    switch (s.rkind) {
+      case 'daily': return 'daily';
+      case 'e2': return 'every:2:d';
+      case 'e3': return 'every:3:d';
+      case 'weekly': return s.rdays ? 'weekly:' + s.rdays : '';
+      case 'monthly': return d ? 'monthly:' + Number(d.slice(8)) : '';
+      case 'yearly': return d ? 'yearly:' + d.slice(5) : '';
+      case 'custom': return String(s.rcustom || '').trim();
+      default: return '';
+    }
+  };
+  H.repeatInit = function (r) {
+    var k = repeatKind(r);
+    return { rkind: k, rdays: k === 'weekly' ? r.slice(7) : '', rcustom: k === 'custom' ? r : '' };
+  };
+  function repeatText(r) {
+    if (!r) return '';
+    var k = repeatKind(r);
+    if (k === 'daily') return 'every day';
+    if (k === 'e2') return 'every 2 days';
+    if (k === 'e3') return 'every 3 days';
+    if (k === 'weekly') return H.lang() === 'en' ? 'weekly ' + r.slice(7).toLowerCase().replace(/,/g, ', ') : H.everyWeekday(r.slice(7).split(','));
+    if (k === 'monthly') return 'monthly';
+    if (k === 'yearly') return 'yearly';
+    return r;
+  }
+
+  // ---------- instant changes (the sheet is written in the background) ----------
+  // Repeat rules, same as Repeat.js on the server.
+  var WDS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  function dt(y) { var p = y.split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); }
+  function ys(d) { return d.toISOString().slice(0, 10); }
+  function add(y, n) { var d = dt(y); d.setUTCDate(d.getUTCDate() + n); return ys(d); }
+  function dim(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+  function ymd(y, m, d) { return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); }
+  function nextDate(rule, from) {
+    var m, i, d, p;
+    if (!rule) return '';
+    if (rule === 'daily') return add(from, 1);
+    if ((m = rule.match(/^every:(\d+):d$/))) return add(from, Math.max(1, Number(m[1])));
+    if ((m = rule.match(/^weekly:([A-Z,]+)$/))) {
+      var set = m[1].split(',').map(function (x) { return WDS.indexOf(x); }).filter(function (x) { return x >= 0; });
+      for (i = 1; i <= 7 && set.length; i++) { d = add(from, i); if (set.indexOf(dt(d).getUTCDay()) >= 0) return d; }
+      return '';
+    }
+    if ((m = rule.match(/^every:(\d+):w:([A-Z]{3})$/))) {
+      var n = Math.max(1, Number(m[1])), wd = WDS.indexOf(m[2]);
+      if (dt(from).getUTCDay() === wd) return add(from, 7 * n);
+      for (i = 1; i <= 7; i++) { d = add(from, i); if (dt(d).getUTCDay() === wd) return d; }
+      return '';
+    }
+    if ((m = rule.match(/^monthly:(\d+|last)$/))) {
+      p = from.split('-').map(Number);
+      var dayIn = function (y, mo) { return m[1] === 'last' ? dim(y, mo) : Math.min(Number(m[1]), dim(y, mo)); };
+      var c = ymd(p[0], p[1], dayIn(p[0], p[1])); if (c > from) return c;
+      var y = p[0], mo = p[1] + 1; if (mo > 12) { mo = 1; y++; }
+      return ymd(y, mo, dayIn(y, mo));
+    }
+    if ((m = rule.match(/^yearly:(\d{2})-(\d{2})$/))) {
+      p = from.split('-').map(Number);
+      var M = Number(m[1]), D = Number(m[2]), c2 = ymd(p[0], M, Math.min(D, dim(p[0], M)));
+      return c2 > from ? c2 : ymd(p[0] + 1, M, Math.min(D, dim(p[0] + 1, M)));
+    }
+    return '';
+  }
+  function occurs(rule, anchor, a, b, until) {
+    var out = [], d = anchor, g = 0;
+    if (!anchor) return out;
+    if (!rule) { if (anchor >= a && anchor <= b) out.push(anchor); return out; }
+    if (until && until < b) b = until;
+    while (d && d <= b && g++ < 800) { if (d >= a) out.push(d); d = nextDate(rule, d); }
+    return out;
+  }
+  // earlier titles while typing a new event or task; a new one is offered from now on
+  function titles(kind) { return (S.cache.plan && S.cache.plan.titles && S.cache.plan.titles[kind]) || []; }
+  H.suggestSrc.events = function () { return titles('events'); };
+  H.suggestSrc.tasks = function () { return titles('tasks'); };
+  function addTitle(d, kind, t) { var L = d.titles && d.titles[kind]; if (L && !L.some(function (x) { return x.toLowerCase() === t.toLowerCase(); })) L.push(t); }
+  // every cached day map: Home strip and calendar months
+  function forDays(fn) {
+    H.patch(/^(home|cal:\d{4}-\d{2})$/, function (c) { Object.keys(c.days || {}).forEach(function (y) { fn(c.days[y], y, c.today || H.today()); }); });
+  }
+  function projById(id) {
+    var list = (S.cache.plan && S.cache.plan.projects) || (S.cache.home && S.cache.home.projects) || [];
+    return list.filter(function (p) { return p.id === id; })[0];
+  }
+  // t = task as in getPlan (null = deleted)
+  function patchTask(id, t) {
+    H.patch('plan', function (d) {
+      var i = -1; d.tasks.forEach(function (x, k) { if (x.id === id) i = k; });
+      if (!t) { if (i >= 0) d.tasks.splice(i, 1); return; }
+      if (i >= 0) d.tasks[i] = t; else d.tasks.push(t);
+      addTitle(d, 'tasks', t.title);
+    });
+    forDays(function (day, y, today) {
+      var old = null; day.tasks = day.tasks.filter(function (x) { if (x.id === id) { old = x; return false; } return true; });
+      if (!t) return;
+      var done = String(t.status).toLowerCase() === 'done';
+      if (done) { if (old) day.tasks.push(Object.assign(old, { title: t.title })); return; }
+      if (!t.due || !(t.due === y || (y === today && t.due < today))) return;
+      var p = projById(t.projectId), late = t.due < y;
+      day.tasks.push({ id: t.id, title: t.title, done: false, late: late, due: t.due, repeat: t.repeat, area: t.area, projectId: t.projectId, priority: t.priority, note: t.note, until: t.until,
+        sub: (late ? 'Overdue · ' : '') + (p ? p.name : t.area), color: p ? p.color : '', order: t.order });
+      day.tasks.sort(function (a, b) { return (a.done - b.done) || (b.late - a.late) || (a.order - b.order); });
+    });
+  }
+  // e = event as in getPlan (null = deleted)
+  function patchEvent(id, e) {
+    var byTime = function (a, b) { return ((a.on || '') + (a.start || '99')) < ((b.on || '') + (b.start || '99')) ? -1 : 1; };
+    H.patch('plan', function (d) {
+      d.events = d.events.filter(function (x) { return x.id !== id; });
+      if (e) occurs(e.repeat, e.date, add(d.today, -7), add(d.today, 120), e.until).forEach(function (on) { if ((e.skip || []).indexOf(on) < 0) d.events.push(Object.assign({}, e, { on: on })); });
+      d.events.sort(byTime);
+      if (e) addTitle(d, 'events', e.title);
+    });
+    forDays(function (day, y) {
+      day.events = day.events.filter(function (x) { return x.id !== id; });
+      if (e && (e.skip || []).indexOf(y) < 0 && occurs(e.repeat, e.date, y, y, e.until).length) { day.events.push(Object.assign({}, e)); day.events.sort(byTime); }
+    });
+  }
+  function maxOrder() { return ((S.cache.plan && S.cache.plan.tasks) || []).reduce(function (m, x) { return Math.max(m, x.order || 0); }, 0); }
+
+  // ---------- task form: title, area, project; the day comes from where you add it ----------
+  H.taskForm = function (t, preset) {
+    var d = S.cache.plan || {}, projects = (d.projects || (S.cache.home && S.cache.home.projects) || []).filter(function (p) { return p.status !== 'Done'; });
+    t = t || {};
+    var init = H.repeatInit(t.repeat);
+    var due = t.id ? t.due : ((preset && preset.due !== undefined) ? preset.due : H.today());
+    H.form({
+      title: t.id ? 'Task' : 'New task',
+      fields: [
+        { name: 'title', label: 'Task', value: t.title || '', autofocus: !t.id, required: true, suggest: 'tasks' },
+        { name: 'area', label: 'Area', type: 'chips', options: t.area === 'Study' ? ['Personal', 'Work', 'Study'] : ['Personal', 'Work'], value: (preset && preset.area !== 'Study' && preset.area) || t.area || 'Personal' },
+        { name: 'projectId', label: 'Project', type: 'select', empty: 'No project', options: projects.map(function (p) { return [p.id, p.name]; }), value: t.projectId || (preset && preset.projectId) || '' },
+        { name: 'due', label: 'Date', type: 'date', value: due || '', live: true, show: function () { return !!t.id; } }
+      ].concat(H.repeatFields('due')).map(function (f) { if (init[f.name] !== undefined) f.value = init[f.name]; if (f.name === 'until') f.value = t.until || ''; return f; }),
+      note: !t.id && due ? function () { return esc(H.wd(due) + ', ' + H.fmtDate(due)); } : null,
+      submit: function (s) {
+        var o = { id: t.id, title: s.title, area: s.area, projectId: s.projectId, due: t.id ? s.due : due, priority: t.priority || '', note: t.note || '', repeat: H.repeatValue(s, 'due'), until: s.until };
+        if (!t.id) s.due = due;
+        if (o.repeat && !o.due) throw new Error('A repeating task needs a date.');
+        if (!String(o.title || '').trim()) throw new Error('Title is empty.');
+        var old = findTask(t.id) || {};
+        var nt = Object.assign({}, old, { id: t.id || H.tmpId(), title: String(o.title).trim(), area: o.area, projectId: o.projectId || '', due: o.due || '', priority: o.priority, note: o.note,
+          repeat: o.repeat, until: o.repeat ? (o.until || '') : '', status: old.status || 'Open', doneDate: old.doneDate || '', created: old.created || H.today(), order: old.order || maxOrder() + 1 });
+        return H.save('saveTask', [o], { refresh: ['plan'], patch: function () { patchTask(nt.id, nt); } }).then(function () { H.refreshDays(); });
+      },
+      del: t.id ? function () { return deleteTask(t.id); } : null
+    });
+  };
+  function deleteTask(id) {
+    var p = H.call('deleteTask', id);
+    patchTask(id, null); H.render();
+    return p.then(function (saved) {
+      H.invalidate('plan'); H.refresh(); H.refreshDays();
+      H.toast('Task deleted', null, function () { H.save('restoreTask', [saved], { ok: 'Restored', refresh: ['plan'] }).then(function () { H.refreshDays(); }); });
+    });
+  }
+
+  // ---------- event form: title, date, time from-to side by side, place, repeat ----------
+  // Delete a repeating event: only this day, this and the following, or all of them.
+  function deleteRepeating(e, on) {
+    on = on || e.on || e.date;
+    var first = on <= e.date;
+    H.form({
+      title: 'Delete event',
+      fields: [{ name: 'mode', type: 'chips', options: [['one', 'Only this event'], ['future', 'This and following'], ['all', 'All events']], value: 'one' }],
+      note: function () { return esc(e.title + ' · ' + H.wd(on) + ', ' + H.fmtDate(on)); },
+      submitLabel: 'Delete',
+      submit: function (s) {
+        var mode = s.mode === 'future' && first ? 'all' : s.mode;
+        var ne = mode === 'all' ? null : Object.assign({}, e, mode === 'one' ? { skip: (e.skip || []).concat([on]) } : { until: add(on, -1) });
+        delete (ne || {}).on;
+        return H.save('deleteEvent', [e.id, mode, on], { ok: 'Deleted', refresh: ['plan'], patch: function () { patchEvent(e.id, ne); } }).then(function () { H.refreshDays(); });
+      }
+    });
+  }
+  H.eventForm = function (e, presetDate, on) {
+    e = e || {};
+    var init = H.repeatInit(e.repeat);
+    H.form({
+      title: e.id ? 'Event' : 'New event',
+      fields: [
+        { name: 'title', label: 'Event', value: e.title || '', autofocus: !e.id, suggest: 'events' },
+        { name: 'date', label: 'Date', type: 'date', value: e.date || presetDate || H.today(), live: true },
+        { name: 'start', label: 'From', type: 'time', value: e.start || '', half: true },
+        { name: 'end', label: 'To', type: 'time', value: e.end || '', half: true },
+        { name: 'place', label: 'Place or link', value: e.place || '' }
+      ].concat(H.repeatFields('date')).map(function (f) { if (init[f.name] !== undefined) f.value = init[f.name]; if (f.name === 'until') f.value = e.until || ''; return f; }),
+      submit: function (s) {
+        if (!String(s.title || '').trim()) throw new Error('Title is empty.');
+        if (!s.date) throw new Error('Choose a date.');
+        var o = { id: e.id, title: s.title, date: s.date, start: s.start, end: s.end, place: s.place, note: e.note || '', repeat: H.repeatValue(s, 'date'), until: s.until };
+        var ne = { id: e.id || H.tmpId(), title: String(s.title).trim(), date: s.date, start: s.start || '', end: s.end || '', place: s.place || '', note: o.note, repeat: o.repeat, until: o.repeat ? (s.until || '') : '', skip: e.skip || [] };
+        return H.save('saveEvent', [o], { refresh: ['plan'], patch: function () { patchEvent(ne.id, ne); } }).then(function () { H.refreshDays(); });
+      },
+      del: e.id ? function () {
+        if (e.repeat) { deleteRepeating(e, on); return; }
+        return H.save('deleteEvent', [e.id, 'all', ''], { ok: 'Deleted', refresh: ['plan'], patch: function () { patchEvent(e.id, null); } }).then(function () { H.refreshDays(); });
+      } : null
+    });
+  };
+
+  function projectForm(p) {
+    p = p || {};
+    H.form({
+      title: p.id ? 'Project' : 'New project',
+      fields: [
+        { name: 'name', label: 'Name', value: p.name || '', autofocus: !p.id },
+        { name: 'area', label: 'Area', type: 'chips', options: ['Personal', 'Work', 'Study'], value: p.area || 'Personal' },
+        { name: 'color', type: 'color', value: p.color || '#007AFF' },
+        { name: 'status', label: 'Status', type: 'chips', options: ['Active', 'Done'], value: p.status || 'Active' },
+        { name: 'note', label: 'Note', type: 'textarea', rows: 2, value: p.note || '' }
+      ],
+      submit: function (s) {
+        if (!String(s.name || '').trim()) throw new Error('Name is empty.');
+        var np = { name: String(s.name).trim(), area: s.area, color: s.color, status: s.status, note: s.note };
+        return H.save('saveProject', [{ id: p.id, name: s.name, area: s.area, color: s.color, status: s.status, note: s.note }], { refresh: ['plan', 'home'], patch: function () {
+          H.patch(/^(plan|home)$/, function (d) {
+            if (!d.projects) return;
+            var x = p.id && d.projects.filter(function (q) { return q.id === p.id; })[0];
+            if (x) Object.assign(x, np); else d.projects.push(Object.assign({ id: H.tmpId(), total: 0, done: 0, open: 0 }, np));
+          });
+        } });
+      },
+      del: p.id ? function () { return H.save('deleteProject', [p.id], { ok: 'Deleted', refresh: ['plan', 'home'], patch: function () {
+        H.patch(/^(plan|home)$/, function (d) { if (d.projects) d.projects = d.projects.filter(function (q) { return q.id !== p.id; }); });
+      } }); } : null
+    });
+  }
+
+  // ---------- grouping ----------
+  function groupOf(due, today) {
+    if (!due) return 'No date';
+    if (due < today) return 'Overdue';
+    if (due === today) return 'Today';
+    if (due === H.addDays(today, 1)) return 'Tomorrow';
+    if (H.diff(today, due) <= 7) return 'This week';
+    return 'Later';
+  }
+  function tasksView(d) {
+    var pmap = {}; d.projects.forEach(function (p) { pmap[p.id] = p; });
+    var projects = d.projects.filter(function (p) { return p.status !== 'Done'; });
+    var html = '';
+    var items = d.tasks.filter(function (t) { return !st.project || t.projectId === st.project; }).map(function (t) {
+      return { kind: 'task', id: t.id, title: t.title, due: t.due, done: t.status.toLowerCase() === 'done', area: t.area, sub: (pmap[t.projectId] ? pmap[t.projectId].name : 'No project'), color: pmap[t.projectId] ? pmap[t.projectId].color : '', repeat: t.repeat, priority: t.priority, raw: t, order: t.order };
+    });
+    if (!st.project) d.assignments.forEach(function (a) {
+      items.push({ kind: 'assignment', id: a.id, title: a.title, due: a.due, done: a.status.toLowerCase() === 'done', area: 'Study', sub: (a.course || 'Study') + (a.time ? ' · ' + a.time : ''), color: '', raw: a, order: 0 });
+    });
+    var open = items.filter(function (t) { return !t.done; }), done = items.filter(function (t) { return t.done; });
+    var groups = ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'No date'];
+    var byG = {}; groups.forEach(function (g) { byG[g] = []; });
+    // what the calendar shows for the chosen day is not repeated here (habits live only there)
+    if (!st.project) {
+      var cd = S.cache[calKey()], dd = cd && cd.days && cd.days[cal.day], shown = {};
+      if (dd) dd.tasks.concat(dd.study).forEach(function (t) { shown[t.id] = true; });
+      open = open.filter(function (t) { return dd ? !shown[t.id] : !(t.due && (t.due === cal.day || (cal.day === d.today && t.due < d.today))); });
+    }
+    open.forEach(function (t) { byG[groupOf(t.due, d.today)].push(t); });
+    groups.forEach(function (g) { byG[g].sort(function (a, b) { return (a.due || '9') < (b.due || '9') ? -1 : (a.due === b.due ? a.order - b.order : 1); }); });
+    var list = groups.filter(function (g) { return byG[g].length; }).map(function (g) {
+      return '<div class="group-h' + (g === 'Overdue' ? ' red' : '') + '">' + g + '</div>' + byG[g].map(taskRow).join('');
+    }).join('');
+    if (!list && !st.project) return ''; // everything is already in the day under the calendar
+    if (!list) list = H.empty('No open tasks in this project');
+    var title = st.project && pmap[st.project] ? pmap[st.project].name + ' tasks' : 'Tasks';
+    html += H.sec(title, (st.project ? '<button type="button" class="link" data-act="edit-project" data-id="' + st.project + '">Edit project</button><button type="button" class="link" data-act="pick-project" data-v="">Show all</button>' : '') + '<button type="button" class="link" data-act="new-task">New task</button>',
+      list + (done.length ? '<button type="button" class="link block" data-act="toggle-done">' + (st.showDone ? 'Hide done' : 'Show done (' + done.length + ')') + '</button>' + (st.showDone ? done.sort(function (a, b) { return (b.raw.doneDate || '') < (a.raw.doneDate || '') ? -1 : 1; }).map(taskRow).join('') : '') : ''), 'tasks-sec');
+    return html;
+  }
+  function taskRow(t) {
+    var due = t.due ? H.fmtDate(t.due) : '';
+    return '<div class="item">' + H.tick(t.done, t.kind === 'assignment' ? 'plan-assign' : 'plan-task', 'data-id="' + t.id + '"', t.title, null, 'pt:' + t.id) +
+      '<button type="button" class="grow plain" data-act="' + (t.kind === 'assignment' ? 'edit-assign' : 'edit-task') + '" data-id="' + t.id + '">' +
+      '<div class="t' + (t.done ? ' done-text' : '') + '">' + esc(t.title) + '</div>' +
+      '<div class="s">' + esc([t.sub, due, t.repeat ? '↻ ' + repeatText(t.repeat) : ''].filter(Boolean).join(' · ')) + '</div></button>' +
+      '<span class="tag ' + (AREA_TAG[t.area] || 'tag-green') + '">' + esc(t.area) + '</span></div>';
+  }
+
+  // ---------- calendar ----------
+  var cal = { ym: null, day: null };
+  function calKey() { return 'cal:' + cal.ym; }
+  function ymShift(ym, n) { var p = ym.split('-').map(Number), m = p[1] + n, y = p[0]; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + ('0' + m).slice(-2); }
+  function calendarView(today) {
+    cal.ym = cal.ym || today.slice(0, 7);
+    cal.day = cal.day || today;
+    var p = cal.ym.split('-').map(Number), y0 = Number(today.slice(0, 4));
+    var head = '<div class="cal-head"><button type="button" class="round" data-act="cal-shift" data-v="-1" aria-label="Previous month">' + H.icon('back') + '</button>' +
+      '<div class="cal-pick"><label class="sr" for="cal-m">Month</label><select id="cal-m" data-cal="m">' + H.MONTHS.map(function (m, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === p[1] ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select>' +
+      '<label class="sr" for="cal-y">Year</label><select id="cal-y" data-cal="y">' + (function () { var o = ''; for (var y = y0 - 6; y <= y0 + 5; y++) o += '<option' + (y === p[0] ? ' selected' : '') + '>' + y + '</option>'; return o; })() + '</select></div>' +
+      '<button type="button" class="round" data-act="cal-shift" data-v="1" aria-label="Next month">' + H.icon('next') + '</button></div>';
+    var d = H.wait(calKey(), 'getCalendar', [cal.ym]);
+    var grid = '<div class="cal-grid" role="grid">' + ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(function (w) { return '<div class="cal-wd">' + w + '</div>'; }).join('');
+    var first = cal.ym + '-01', dim = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate();
+    var lead = (new Date(Date.UTC(p[0], p[1] - 1, 1)).getUTCDay() + 6) % 7;
+    for (var i = 0; i < lead; i++) grid += '<div></div>';
+    for (var n = 1; n <= dim; n++) {
+      var ymd = cal.ym + '-' + ('0' + n).slice(-2), day = d && d.days[ymd];
+      var marks = '';
+      if (day) {
+        if (day.events.length) marks += '<span class="mk" style="background:var(--blue)"></span>';
+        if (day.tasks.filter(function (t) { return !t.done; }).length + day.study.filter(function (t) { return !t.done; }).length) marks += '<span class="mk" style="background:var(--orange)"></span>';
+        var pct = ymd <= today ? H.dayPct(day) : null;
+        if (pct != null) marks += '<span class="mk" style="background:' + (pct >= 80 ? 'var(--green)' : pct >= 40 ? 'var(--yellow)' : 'var(--inactive)') + '"></span>';
+      }
+      grid += '<button type="button" class="cal-day' + (ymd === today ? ' today' : '') + '" data-act="cal-day" data-v="' + ymd + '" aria-pressed="' + (ymd === cal.day) + '" aria-label="' + H.fmtLong(ymd) + '"><span class="n">' + n + '</span><span class="mks">' + marks + '</span></button>';
+    }
+    grid += '</div>';
+    var panel = '';
+    if (cal.day.slice(0, 7) === cal.ym) {
+      var dd = d && d.days[cal.day];
+      panel = '<div class="day-panel"><h3 class="t2">' + esc(cal.day === today ? 'Today' : H.wd(cal.day) + ', ' + H.fmtDate(cal.day)) + '</h3>' +
+        (dd ? H.daySections(dd, cal.day, calKey()) + dayBirthdays(cal.day) : (S.error[calKey()] ? H.loadingView(calKey()) : '<div class="small">Loading…</div>')) + '</div>';
+    }
+    if (H.wide()) return ['<section class="cal">' + head + grid + '</section>', panel || ''];
+    return '<section class="card cal">' + head + grid + panel + '</section>';
+  }
+  document.addEventListener('change', function (e) {
+    var el = e.target.closest('[data-cal]'); if (!el) return;
+    var p = cal.ym.split('-');
+    if (el.getAttribute('data-cal') === 'm') p[1] = ('0' + el.value).slice(-2); else p[0] = el.value;
+    cal.ym = p[0] + '-' + p[1]; cal.day = cal.ym + '-01'; if (cal.ym === H.today().slice(0, 7)) cal.day = H.today();
+    H.render();
+  });
+  H.act('cal-shift', function (el) {
+    cal.ym = ymShift(cal.ym, Number(el.getAttribute('data-v')));
+    cal.day = cal.ym === H.today().slice(0, 7) ? H.today() : cal.ym + '-01';
+    H.render();
+  });
+  H.act('cal-day', function (el) { cal.day = el.getAttribute('data-v'); H.render(); });
+  H.act('cal-add-event', function () { H.eventForm(null, cal.day); });
+  H.act('cal-add-task', function () { H.taskForm(null, { due: cal.day }); });
+  H.act('cal-add-habit', function () { H.habitForm(null, cal.day); });
+
+  H.screens.plan = {
+    view: function () {
+      var d = H.wait('plan', 'getPlan');
+      var today = (d && d.today) || H.today();
+      if (S.sub === 'projects') return allProjects(d);
+      if (S.sub === 'birthdays') return allBirthdays(d);
+      if (H.wide()) {
+        var top = H.head('Plan', d && !ps.active ? searchBlock() : '');
+        if (!d) return top + H.loadingView('plan');
+        if (ps.active) return top + searchBlock();
+        var cv = calendarView(today);
+        return top + H.cols([cv[0], cv[1], tasksBlock(d), projectsBlock(d), birthdaysBlock(d)], 'abaab');
+      }
+      var head = H.head('Plan', '') + planSeg('plan');
+      if (!d) return head + H.loadingView('plan');
+      return head + searchBlock() + (ps.active ? '' : '<div class="plan-layout">' + projectsBlock(d) + calendarView(today) + tasksBlock(d) + birthdaysBlock(d) + '</div>');
+    }
+  };
+  // ---------- search ----------
+  var ps = { q: '', kind: 'all', period: 'all', from: '', to: '', res: null, busy: false, active: false };
+  function searchBlock() {
+    var kinds = [['all', 'All'], ['events', 'Events'], ['tasks', 'Tasks'], ['habits', 'Habits'], ['study', 'Study']];
+    var periods = [['all', 'All time'], ['week', 'This week'], ['month', 'This month'], ['lastmonth', 'Last month'], ['year', 'This year'], ['custom', 'Custom']];
+    var html = '<section class="plan-search"><form class="searchbox" data-form="psearch" role="search">' + H.icon('search', 'sm') +
+      '<label class="sr" for="ps-q">Search events, tasks, habits</label><input id="ps-q" type="search" value="' + esc(ps.q) + '" placeholder="Search events, tasks, habits" autocomplete="off">' +
+      (ps.active ? '<button type="button" class="link" data-act="ps-clear">Close</button>' : '<button type="button" class="link" data-act="ps-open-filters">Filters</button>') + '</form>';
+    if (ps.active) {
+      html += '<div class="chips scroll-x">' + kinds.map(function (k) { return '<button type="button" class="chip" data-act="ps-kind" data-v="' + k[0] + '" aria-pressed="' + (ps.kind === k[0]) + '">' + k[1] + '</button>'; }).join('') + '</div>' +
+        '<div class="chips scroll-x">' + periods.map(function (k) { return '<button type="button" class="chip" data-act="ps-period" data-v="' + k[0] + '" aria-pressed="' + (ps.period === k[0]) + '">' + k[1] + '</button>'; }).join('') + '</div>' +
+        (ps.period === 'custom' ? '<div class="two-dates"><label class="fbox"><span class="small">From</span><input type="date" data-ps="from" value="' + esc(ps.from) + '"></label><label class="fbox"><span class="small">To</span><input type="date" data-ps="to" value="' + esc(ps.to) + '"></label></div>' : '');
+      var r = ps.res;
+      if (ps.busy && !r) html += '<div class="small">Searching…</div>';
+      if (r) {
+        var icon = { event: ['plan', 'var(--blue)'], study: ['study', 'var(--orange)'], task: ['list', 'var(--text2)'], habit: ['track', ''] };
+        html += '<div class="small">' + H.plural(r.count, 'result') + (r.from || r.to ? ' · ' + (r.from ? H.fmtDate(r.from, true) : '…') + ' – ' + (r.to ? H.fmtDate(r.to, true) : '…') : '') + '</div>' +
+          (r.items.length ? r.items.map(function (x, i) {
+            var ic = icon[x.kind];
+            return '<button type="button" class="item plain" data-act="ps-open" data-i="' + i + '"><span class="kind" style="color:' + (x.kind === 'habit' ? x.color : ic[1]) + '">' + H.icon(ic[0]) + '</span>' +
+              '<span class="grow"><span class="t' + (x.done ? ' done-text' : '') + '" style="display:block">' + esc(x.title) + '</span><span class="s" style="display:block">' + esc([x.date ? H.fmtDate(x.date, true) : '', x.count > 1 ? x.count + ' times' : '', x.sub].filter(Boolean).join(' · ')) + '</span></span></button>';
+          }).join('') : H.empty('Nothing found'));
+      }
+    }
+    return html + '</section>';
+  }
+  function runSearch() {
+    ps.active = true; ps.busy = true; H.render();
+    var f = { q: ps.q, kind: ps.kind, period: ps.period, from: ps.from, to: ps.to };
+    H.call('searchPlan', f).then(function (r) { ps.res = r; ps.busy = false; H.render(); }, function (e) { ps.busy = false; H.render(); H.toast(e.message); });
+  }
+  H.forms.psearch = function (form) { ps.q = form.querySelector('input').value.trim(); runSearch(); };
+  document.addEventListener('input', function (e) {
+    if (e.target.id !== 'ps-q') return;
+    ps.q = e.target.value; ps.active = true;
+    clearTimeout(ps.t);
+    ps.t = setTimeout(function () {
+      var pos = e.target.selectionStart;
+      H.call('searchPlan', { q: ps.q, kind: ps.kind, period: ps.period, from: ps.from, to: ps.to }).then(function (r) {
+        ps.res = r; H.render(); var i = H.$('ps-q'); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch (x) {} }
+      }, function () {});
+    }, 400);
+  });
+  document.addEventListener('change', function (e) { var el = e.target.closest('[data-ps]'); if (!el) return; ps[el.getAttribute('data-ps')] = el.value; runSearch(); });
+  H.act('ps-kind', function (el) { ps.kind = el.getAttribute('data-v'); runSearch(); });
+  H.act('ps-period', function (el) { ps.period = el.getAttribute('data-v'); if (ps.period !== 'custom') runSearch(); else H.render(); });
+  H.act('ps-open-filters', function () { runSearch(); });
+  H.act('ps-clear', function () { ps = { q: '', kind: 'all', period: 'all', from: '', to: '', res: null, busy: false, active: false }; H.render(); });
+  H.act('ps-open', function (el) {
+    var x = ps.res.items[Number(el.getAttribute('data-i'))];
+    if (x.kind === 'task') H.taskForm(x.raw);
+    else if (x.kind === 'event') H.eventForm(x.raw, null, x.date);
+    else if (x.kind === 'habit') H.habitForm(x.raw);
+    else if (x.kind === 'study') H.assignForm(x.raw);
+  });
+
+  var projCat = 'all';
+  function allProjects(d) {
+    var head = H.head('All projects', '<button type="button" class="link" data-act="new-project">New project</button>', ['plan', 'Plan']);
+    if (!d) return head + H.loadingView('plan');
+    var cats = [['all', 'All'], ['Personal', 'Personal'], ['Work', 'Work'], ['Study', 'Study']];
+    var list = d.projects.filter(function (p) { return projCat === 'all' || p.area === projCat; });
+    var active = list.filter(function (p) { return p.status !== 'Done' && !(p.total > 0 && p.open === 0); });
+    var finished = list.filter(function (p) { return active.indexOf(p) < 0; });
+    var row = function (p) {
+      var pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+      return '<div class="item"><span class="dot lg" style="background:' + p.color + '"></span><button type="button" class="grow plain" data-act="open-project" data-v="' + p.id + '"><div class="t">' + esc(p.name) + '</div>' +
+        '<div class="s">' + esc(p.area + ' · ' + p.done + ' of ' + p.total + ' done') + '</div><span class="bar"><span data-k="pb:' + p.id + '" data-w="' + pct + '" style="width:' + pct + '%;background:' + p.color + '"></span></span></button>' +
+        '<button type="button" class="icon-btn" data-act="edit-project" data-id="' + p.id + '" aria-label="Edit ' + esc(p.name) + '">' + H.icon('pen', 'sm') + '</button></div>';
+    };
+    var seg = H.seg('proj-cat', cats, projCat);
+    if (H.wide()) { head = H.head('All projects', '<button type="button" class="link" data-act="new-project">New project</button>', ['plan', 'Plan'], seg); seg = ''; }
+    return head + seg + H.cols([H.sec('In progress · ' + active.length, '', active.map(row).join('') || H.empty('Nothing here')),
+      H.sec('Finished · ' + finished.length, '', finished.map(row).join('') || H.empty('Nothing here'))], 'ab', 'even');
+  }
+  H.act('proj-cat', function (el) { projCat = el.getAttribute('data-v'); H.render(); });
+  H.act('open-project', function (el) { st.project = el.getAttribute('data-v'); H.go('plan'); setTimeout(function () { var t = document.querySelector('.tasks-sec'); if (t) t.scrollIntoView({ behavior: 'smooth' }); }, 50); });
+  function planSeg(cur) {
+    return '<div class="seg two" role="group">' + [['plan', 'Plan'], ['study', 'Study']].map(function (o) {
+      return '<button type="button" data-go="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  H.planSeg = planSeg;
+  function projectsBlock(d) {
+    var projects = d.projects.filter(function (p) { return p.status !== 'Done' && !(p.total > 0 && p.open === 0); });
+    return H.sec('Projects', '<button type="button" class="link" data-go="plan" data-sub="projects">All projects</button>',
+      projects.length ? '<div class="proj-grid">' + projects.map(function (p) {
+        var pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+        return '<button type="button" class="proj" data-act="pick-project" data-v="' + p.id + '" aria-pressed="' + (st.project === p.id) + '" style="' + (st.project === p.id ? 'border-color:' + p.color : '') + '">' +
+          '<span class="row-between"><span class="dot" style="background:' + p.color + '"></span><span class="small">' + esc(p.area) + '</span></span>' +
+          '<span class="t2">' + esc(p.name) + '</span><span class="bar"><span data-k="pg:' + p.id + '" data-w="' + pct + '" style="width:' + pct + '%;background:' + p.color + '"></span></span>' +
+          '<span class="small">' + H.plural(p.open, 'open task') + '</span></button>';
+      }).join('') + '</div>' : H.empty('No projects yet'));
+  }
+  function tasksBlock(d) {
+    var html = tasksView(d);
+    return html;
+  }
+  // ---------- birthdays ----------
+  function people() { return (S.cache.plan && S.cache.plan.people) || []; }
+  function personRow(p, sub) {
+    return '<button type="button" class="item plain" data-act="edit-person" data-row="' + p.row + '"><span class="avatar sm">' + esc(p.name.charAt(0)) + '</span><div class="grow"><div class="t3">' + esc(p.name) + '</div>' +
+      (sub ? '<div class="small">' + esc(sub) + '</div>' : '') + '</div><span class="small">' + p.day + ' ' + H.MON[p.month - 1] + '</span></button>';
+  }
+  function dayBirthdays(ymd) {
+    var y = Number(ymd.slice(0, 4)), m = Number(ymd.slice(5, 7)), dd = Number(ymd.slice(8)), last = new Date(y, m, 0).getDate();
+    var list = people().filter(function (p) { return p.month === m && Math.min(p.day, last) === dd; });
+    if (!list.length) return '';
+    return '<div class="day-sec"><div class="row-between"><div class="list-h">Birthdays</div></div>' + list.map(function (p) { return personRow(p, 'Birthday'); }).join('') + '</div>';
+  }
+  function birthdaysBlock(d) {
+    var ps = d.people || [];
+    return H.sec('Birthdays', '<button type="button" class="link" data-go="plan" data-sub="birthdays">All ' + ps.length + '</button>',
+      ps.slice(0, 3).map(function (p) { return personRow(p, H.inDays(p.days)); }).join('') || H.empty('No birthdays'));
+  }
+  function allBirthdays(d) {
+    var head = H.head('Birthdays', '<button type="button" class="link" data-act="new-person">Add</button>', ['plan', 'Plan']);
+    if (!d) return head + H.loadingView('plan');
+    var ps = d.people || [], html = '';
+    H.MONTHS.forEach(function (name, i) {
+      var list = ps.filter(function (p) { return p.month === i + 1; }).sort(function (a, b) { return a.day - b.day; });
+      if (list.length) html += '<div class="group-h">' + name + '</div>' + list.map(function (p) { return personRow(p, H.inDays(p.days)); }).join('');
+    });
+    return head + '<div class="reading">' + (html || H.empty('No birthdays')) + '</div>';
+  }
+  function personForm(p) {
+    p = p || {};
+    H.form({
+      title: p.row ? p.name : 'New birthday',
+      fields: [
+        { name: 'name', label: 'Name', value: p.name || '', autofocus: !p.row },
+        { name: 'day', label: 'Day', type: 'number', value: p.day || '' },
+        { name: 'month', label: 'Month', type: 'select', options: H.MONTHS.map(function (m, i) { return [i + 1, m]; }), value: p.month || 1 }
+      ],
+      submit: function (s) {
+        var name = String(s.name || '').trim(), day = Number(s.day), month = Number(s.month);
+        if (!name) throw new Error('Name is empty.');
+        if (!(month >= 1 && month <= 12 && day >= 1 && day <= 31)) throw new Error('Check the date.');
+        return H.save('savePerson', [{ row: p.row, origName: p.name, name: s.name, day: s.day, month: s.month }], { refresh: ['plan', 'home'], patch: function () {
+          H.patch('plan', function (d) {
+            if (!d.people) d.people = [];
+            var t = d.today, y = Number(t.slice(0, 4)), pad = function (n) { return ('0' + n).slice(-2); };
+            var mk = function (yy) { return yy + '-' + pad(month) + '-' + pad(Math.min(day, new Date(yy, month, 0).getDate())); };
+            var next = mk(y); if (next < t) next = mk(y + 1);
+            var o = { name: name, day: day, month: month, next: next, days: Math.round((Date.parse(next) - Date.parse(t)) / 864e5) };
+            var x = p.row && d.people.filter(function (q) { return q.row === p.row; })[0];
+            if (x) Object.assign(x, o); else d.people.push(Object.assign({ row: H.tmpRow() }, o));
+            d.people.sort(function (a, b) { return a.days - b.days; });
+          });
+        } });
+      },
+      del: p.row ? function () { return H.save('deleteRow', ['Birthdays', p.row, p.name], { ok: 'Deleted', refresh: ['plan', 'home'], patch: function () { H.patch('plan', function (d) { d.people = (d.people || []).filter(function (q) { return q.row !== p.row; }); }); } }); } : null
+    });
+  }
+  H.act('new-person', function () { personForm(); });
+  H.act('edit-person', function (el) { var row = Number(el.getAttribute('data-row')); personForm(people().filter(function (p) { return p.row === row; })[0]); });
+  function findTask(id) { return ((S.cache.plan && S.cache.plan.tasks) || []).filter(function (t) { return t.id === id; })[0]; }
+  H.act('pick-project', function (el) { var v = el.getAttribute('data-v'); st.project = v && st.project !== v ? v : null; H.render(); });
+  H.act('toggle-done', function () { st.showDone = !st.showDone; H.render(); });
+  H.act('new-task', function () { H.taskForm(null, st.project ? { projectId: st.project } : null); });
+  H.act('edit-task', function (el) { H.taskForm(findTask(el.getAttribute('data-id'))); });
+  H.act('new-project', function () { projectForm(); });
+  H.act('edit-project', function (el) { var id = el.getAttribute('data-id'); projectForm(S.cache.plan.projects.filter(function (p) { return p.id === id; })[0]); });
+  H.act('plan-task', function (el) {
+    var t = findTask(el.getAttribute('data-id')); if (!t) return;
+    var done = t.status.toLowerCase() !== 'done';
+    // the tick animates in place first, then the task moves to its new place
+    el.classList.toggle('on', done); el.classList.remove('pop-on', 'pop-off'); void el.offsetWidth; el.classList.add(done ? 'pop-on' : 'pop-off'); el.disabled = true;
+    var tt = el.closest('.item').querySelector('.t'); if (tt) { tt.classList.toggle('done-text', done); }
+    H.taskSet(t.id, done, 'task', t.repeat);
+    setTimeout(H.render, 420);
+    H.call('toggleTask', t.id, done, t.due || '').then(function () { H.refreshDays(); }, function (e) {
+      H.taskSet(t.id, !done, 'task', t.repeat); H.render(); H.toast('Not saved: ' + e.message);
+    });
+  });
+  H.act('plan-assign', function (el) {
+    var id = el.getAttribute('data-id');
+    var a = S.cache.plan.assignments.filter(function (x) { return x.id === id; })[0];
+    var done = a.status.toLowerCase() !== 'done';
+    el.classList.toggle('on', done); el.classList.remove('pop-on', 'pop-off'); void el.offsetWidth; el.classList.add(done ? 'pop-on' : 'pop-off'); el.disabled = true;
+    H.taskSet(id, done, 'assignment'); setTimeout(H.render, 420);
+    H.call('toggleAssignment', id, done).then(function () { H.refreshDays(); }, function (e) { H.taskSet(id, !done, 'assignment'); H.render(); H.toast('Not saved: ' + e.message); });
+  });
+  H.act('edit-assign', function (el) { H.assignForm(el.getAttribute('data-id')); });
+
+  // ---------- Study ----------
+  function gradeText(g) { return g == null ? '–' : g + '%'; }
+  function letter(g) { return g == null ? '' : g >= 90 ? 'Grade A' : g >= 80 ? 'Grade B' : g >= 70 ? 'Grade C' : g >= 60 ? 'Grade D' : 'Grade F'; }
+  H.assignForm = function (id) {
+    if (id && typeof id === 'object') { var given = id; id = given.id; }
+    var all = (S.cache.study && S.cache.study.thisWeek || []).concat(S.cache.plan && S.cache.plan.assignments || []);
+    Object.keys(S.cache).forEach(function (k) { var c = S.cache[k]; if (c && c.days) Object.keys(c.days).forEach(function (d) { (c.days[d].study || []).forEach(function (x) { all.push({ id: x.id, title: x.title, status: x.done ? 'Done' : 'Open', grade: null, course: x.sub, due: d, time: '' }); }); }); });
+    var a = given || all.filter(function (x) { return x.id === id; })[0]; if (!a) return;
+    H.form({
+      title: a.title,
+      fields: [
+        { name: 'status', label: 'Status', type: 'chips', options: ['Open', 'Done'], value: a.status === 'Done' ? 'Done' : 'Open' },
+        { name: 'grade', label: 'Grade %', type: 'number', inputmode: 'decimal', value: a.grade == null ? '' : a.grade }
+      ],
+      note: function () { return esc((a.course || '') + ' · due ' + H.fmtDate(a.due) + (a.time ? ' ' + a.time : '')); },
+      submit: function (s) {
+        var p = Promise.all([H.call('toggleAssignment', a.id, s.status === 'Done'), H.call('setGrade', 'assignment', a.id, s.grade)]);
+        H.taskSet(a.id, s.status === 'Done', 'assignment');
+        H.patch('plan', function (d) { (d.assignments || []).forEach(function (x) { if (x.id === a.id) x.grade = s.grade === '' ? null : Number(s.grade); }); });
+        H.patch('study', function (d) { d.thisWeek.forEach(function (x) { if (x.id === a.id) { x.status = s.status; x.grade = s.grade === '' ? null : Number(s.grade); } }); });
+        H.render();
+        return p.then(function () {
+          H.toast('Saved'); H.invalidate('study', 'plan'); H.refresh(); H.refreshDays();
+        });
+      }
+    });
+  };
+  // Study lists and the Exam card on Home; o = null deletes it
+  function patchExam(id, o) {
+    var up = [], t = H.today();
+    H.patch('study', function (d) {
+      var old = d.allExams.filter(function (q) { return q.id === id; })[0];
+      d.allExams = d.allExams.filter(function (q) { return q.id !== id; });
+      if (o) d.allExams.push(Object.assign({}, old, o, { id: id || H.tmpId() }));
+      up = d.exams = d.allExams.filter(function (q) { return q.date >= t; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+      H.patch('home', function (c) { c.exam = up[0] ? Object.assign({}, up[0], { days: H.diff(t, up[0].date) }) : null; });
+    });
+  }
+  function examForm(x, courses) {
+    x = x || {};
+    H.form({
+      title: x.id ? x.title : 'New exam',
+      fields: [
+        { name: 'title', label: 'Title', value: x.title || '' },
+        { name: 'courseId', label: 'Course', type: 'select', empty: 'No course', options: courses.map(function (c) { return [c.id, c.name]; }), value: x.courseId || '' },
+        { name: 'date', label: 'Date', type: 'date', value: x.date || '' },
+        { name: 'time', label: 'Time', type: 'time', value: x.time || '' },
+        { name: 'grade', label: 'Grade %', type: 'number', inputmode: 'decimal', value: x.grade == null ? '' : x.grade }
+      ],
+      submit: function (s) { return H.save('saveExam', [{ id: x.id, title: s.title, courseId: s.courseId, date: s.date, time: s.time, grade: s.grade }], { refresh: ['study', 'home'], patch: function () { patchExam(x.id, { title: s.title || 'Exam', courseId: s.courseId, date: s.date, time: s.time, grade: s.grade === '' || s.grade == null ? null : Number(s.grade) }); } }); },
+      del: x.id ? function () { return H.save('deleteExam', [x.id], { ok: 'Deleted', refresh: ['study', 'home'], patch: function () { patchExam(x.id, null); } }); } : null
+    });
+  }
+  function courseForm(tpl) {
+    var WDS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+    var rows = tpl.map(function (t) { return { type: t.type, wd: t.wd, time: t.time }; });
+    H.form({
+      title: 'Add course', wide: true,
+      fields: [
+        { name: 'name', label: 'Course name', autofocus: true },
+        { name: 'term', label: 'Term', placeholder: 'Term 1' },
+        { name: 'start', label: 'Start date', type: 'date' },
+        { name: 'weeks', label: 'Weeks (with exam week)', type: 'number', value: 9 },
+        { name: 'weekStart', label: 'Learning week starts on', type: 'select', options: WDS, value: 'THU' },
+        { name: 'tpl', type: 'html', html: function () {
+          return '<div class="lab">Weekly deadlines (from the syllabus)</div><div class="tpl">' + rows.map(function (r, i) {
+            return '<div class="tpl-row"><input aria-label="Task type" data-tpl="' + i + '" data-k="type" value="' + esc(r.type) + '">' +
+              '<select aria-label="Weekday" data-tpl="' + i + '" data-k="wd">' + WDS.map(function (w) { return '<option' + (w === r.wd ? ' selected' : '') + '>' + w + '</option>'; }).join('') + '</select>' +
+              '<input aria-label="Time" type="time" data-tpl="' + i + '" data-k="time" value="' + esc(r.time) + '">' +
+              '<button type="button" class="icon-btn" data-act="tpl-del" data-i="' + i + '" aria-label="Remove">' + H.icon('close') + '</button></div>';
+          }).join('') + '</div><button type="button" class="link" data-act="tpl-add">Add a deadline</button>';
+        } },
+        { name: 'examDate', label: 'Exam date (optional, default: last day of the term)', type: 'date' }
+      ],
+      bind: function (form) {
+        Array.prototype.forEach.call(form.querySelectorAll('[data-tpl]'), function (el) {
+          el.addEventListener('input', function () { rows[Number(el.getAttribute('data-tpl'))][el.getAttribute('data-k')] = el.value; });
+        });
+      },
+      submit: function (s) {
+        return H.save('addCourse', [{ name: s.name, term: s.term, start: s.start, weeks: s.weeks, weekStart: s.weekStart, examDate: s.examDate, template: rows.filter(function (r) { return r.type; }) }], { ok: 'Course added', refresh: ['study', 'plan', 'home'] });
+      }
+    });
+    H.act('tpl-add', function () { rows.push({ type: '', wd: 'WED', time: '23:55' }); H.form.redraw(); });
+    H.act('tpl-del', function (el) { rows.splice(Number(el.getAttribute('data-i')), 1); H.form.redraw(); });
+  }
+
+  H.screens.study = {
+    view: function () {
+      var d = H.wait('study', 'getStudy');
+      var head = H.head('Study', '<button type="button" class="link" data-act="add-course">Add course</button>') + (H.wide() ? '' : planSeg('study'));
+      if (!d) return head + H.loadingView('study');
+      var active = d.active, exam = d.exams[0];
+      var c0 = active[0];
+      var sub = active.length ? esc((c0.term ? c0.term + ' · ' : '') + H.plural(active.length, 'course')) : '';
+      var overview = '<section class="card gray overview"><div><div class="small">Next exam</div>' +
+        (exam ? '<div class="big">' + H.diff(d.today, exam.date) + ' <span class="u">days</span></div><div>' + esc(exam.title) + '</div>' : '<div class="big">–</div><div class="small">No exams</div>') + '</div>' +
+        '<div><div class="small">Average grade</div><div class="big">' + (d.average == null ? '–' : d.average + '<span class="u">%</span>') + '</div><div>' + letter(d.average) + '</div></div>' +
+        (c0 ? '<div class="span2"><div class="row-between small"><span>Term progress</span><span>Week ' + c0.week + ' of ' + c0.weeks + '</span></div><div class="bar"><span style="width:' + Math.round(c0.week / c0.weeks * 100) + '%;background:var(--orange)"></span></div></div>' : '') + '</section>';
+      // weekly strip from the current unit
+      var strip = '';
+      if (c0) {
+        var startIdx = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].indexOf(String(c0.weekStart || '').slice(0, 3).toUpperCase()); if (startIdx < 0) startIdx = 4;
+        var order = []; for (var i = 0; i < 7; i++) order.push((startIdx + i) % 7);
+        var types = {};
+        d.thisWeek.forEach(function (a) { var w = new Date(a.due + 'T12:00:00Z').getUTCDay(); types[w] = types[w] || []; types[w].push(a.type); });
+        strip = H.sec('Weekly schedule', '', '<div class="week-strip">' + order.map(function (w, k) {
+          var label = k === 0 ? 'Unit opens' : (types[w] ? (types[w].length > 1 ? H.plural(types[w].length, 'deadline') : types[w][0]) : '');
+          return '<div><div class="small">' + H.WDS[w] + '</div><div class="cell' + (k === 0 ? ' c-blue' : (types[w] ? (types[w].length > 1 ? ' c-pink' : ' c-orange') : '')) + '">' + esc(label) + '</div></div>';
+        }).join('') + '</div>');
+      }
+      var week = H.sec('This week' + (c0 ? ' · Unit ' + Math.min(c0.week, c0.weeks - 1) : ''), '', d.thisWeek.length ? d.thisWeek.map(function (a) {
+        var done = a.status.toLowerCase() === 'done', days = H.diff(d.today, a.due);
+        return '<div class="item">' + H.tick(done, 'study-assign', 'data-id="' + a.id + '"', a.title) +
+          '<button type="button" class="grow plain" data-act="edit-assign" data-id="' + a.id + '"><div class="t' + (done ? ' done-text' : '') + '">' + esc(a.type || a.title) + '</div><div class="s">' + esc((a.course || '') + ' · due ' + H.wd(a.due) + ' ' + (a.time || '')) + '</div></button>' +
+          '<span class="small strong" style="color:' + (done ? 'var(--ok-text)' : days <= 2 ? 'var(--soon-text)' : 'var(--text2)') + '">' + (done ? (a.grade != null ? a.grade + '%' : 'Done') : H.inDays(days)) + '</span></div>';
+      }).join('') : H.empty('Nothing due this week'));
+      var courses = H.sec('Courses and grades', '', d.courses.length ? d.courses.map(function (c) {
+        return '<div class="card gray course"><div class="row-between"><span class="t2">' + esc(c.name) + '</span><span class="num">' + gradeText(c.avg) + '</span></div>' +
+          (c.byType.length ? '<div class="types">' + c.byType.map(function (t) { return '<div><div class="small">' + esc(t.type) + '</div><div class="strong">' + gradeText(t.avg) + '</div></div>'; }).join('') + '</div>' : '') +
+          '<div class="small">' + esc((c.term ? c.term + ' · ' : '') + 'week ' + c.week + ' of ' + c.weeks + (c.exams.length ? ' · exam ' + H.fmtDate(c.exams[c.exams.length - 1].date) : '')) + '</div></div>';
+      }).join('') : H.empty('Add a course to generate its weekly tasks'));
+      var exams = H.sec('Exams', '<button type="button" class="link" data-act="new-exam">New exam</button>', d.allExams.length ? d.allExams.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (x) {
+        var days = x.date ? H.diff(d.today, x.date) : null;
+        return '<button type="button" class="item plain" data-act="edit-exam" data-id="' + x.id + '">' + (x.date ? H.dateBadge(x.date) : '') +
+          '<div class="grow"><div class="t">' + esc(x.title) + '</div><div class="s">' + esc((x.time || '') + (x.grade != null ? ' · grade ' + x.grade + '%' : '')) + '</div></div>' +
+          (days != null && days >= 0 ? '<span class="small strong" style="color:' + (days <= 14 ? 'var(--soon-text)' : 'var(--text2)') + '">' + H.inDays(days) + '</span>' : '') + '</button>';
+      }).join('') : H.empty('No exams'));
+      if (H.wide()) { head = H.head('Study', '<button type="button" class="link" data-act="add-course">Add course</button>', null, sub ? '<span class="sub">' + sub + '</span>' : ''); sub = ''; }
+      return head + (sub ? '<div class="small sub-title">' + sub + '</div>' : '') + H.cols([overview, strip, week, courses, exams], 'aaabb', 'even');
+    }
+  };
+  H.act('add-course', function () { courseForm(S.cache.study.template); });
+  H.act('new-exam', function () { examForm(null, S.cache.study.courses); });
+  H.act('edit-exam', function (el) { var id = el.getAttribute('data-id'); examForm(S.cache.study.allExams.filter(function (x) { return x.id === id; })[0], S.cache.study.courses); });
+  H.act('study-assign', function (el) {
+    var id = el.getAttribute('data-id'), a = S.cache.study.thisWeek.filter(function (x) { return x.id === id; })[0];
+    var done = a.status.toLowerCase() !== 'done'; a.status = done ? 'Done' : 'Open'; H.render();
+    H.call('toggleAssignment', id, done).then(function () { H.toast('Saved'); H.invalidate('plan', 'home'); }, function (e) { a.status = done ? 'Open' : 'Done'; H.render(); H.toast('Not saved: ' + e.message); });
+  });
+})();
+</script>

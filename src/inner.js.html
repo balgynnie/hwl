@@ -1,0 +1,276 @@
+<script>
+// hwl - Inner (private area, section 7.10) with sub-pages: diary, dreams, gratitude, prayers, manifestations, notes, letters, people
+(function () {
+  'use strict';
+  var S = H.S, esc = H.esc;
+  var st = { jYear: null, jMonth: null, q: '', results: null, letterOpen: {}, writing: false, when: '1y' };
+
+
+  function lockBadge() {
+    return H.unlocked()
+      ? '<button type="button" class="lock-pill on" data-act="lock-now">' + H.icon('unlock', 'sm') + '<span id="lock-left">Locks in ' + H.lockLeft() + ' min</span></button>'
+      : '<button type="button" class="lock-pill" data-act="unlock-now">' + H.icon('lock', 'sm') + 'Locked</button>';
+  }
+  H.act('lock-now', function () { H.lockNow(); H.toast('Locked'); });
+  H.act('unlock-now', function () { H.withCode(function () {}); });
+
+  // ---------- composers ----------
+  H.journalForm = function (kind) {
+    var key = 'hwl.draft.' + kind;
+    H.form({
+      title: kind === 'dream' ? 'Write dream' : 'Write diary',
+      fields: [
+        { name: 'date', label: 'Date', type: 'date', value: H.today() },
+        { name: 'text', label: 'Text', type: 'textarea', rows: 10, value: H.load(key), autofocus: true, placeholder: 'Write here...' }
+      ],
+      bind: function (form) { form.elements.text.addEventListener('input', function () { H.store(key, form.elements.text.value); }); },
+      submit: function (s) {
+        if (!String(s.text).trim()) throw new Error('Text is empty.');
+        H.store(key, s.text);
+        var p = H.call('writeJournal', kind, s.date, s.text);
+        H.patch('inner', function (d) { var j = kind === 'diary' ? d.diary : d.dreams; if (!j) return; j.count++; if (!j.last || s.date > j.last) j.last = s.date; if (kind === 'diary' && s.date === d.today) j.today = true; });
+        return p.then(function () {
+          H.store(key, null); H.toast('Saved'); H.invalidate('inner', 'home', 'priv:journal'); H.refresh();
+        }, function (e) { H.toast('Not saved. The text is kept.'); throw e; });
+      }
+    });
+  };
+  H.letterForm = function () {
+    var key = 'hwl.draft.letter';
+    var today = H.today(), y = Number(today.slice(0, 4));
+    var plusYears = function (n) { var t = H.today(); var d = (Number(t.slice(0, 4)) + n) + t.slice(4); if (d.slice(5) === '02-29') d = d.slice(0, 8) + '28'; return d; };
+    var chips = [['1y', 'In 1 year', plusYears(1)], ['2y', '2 years', plusYears(2)], ['5y', '5 years', plusYears(5)], ['10y', '10 years', plusYears(10)], ['dec', '31 Dec next year', (y + 1) + '-12-31'], ['pick', 'Pick a date', '']];
+    H.form({
+      title: 'Letter to future',
+      fields: [
+        { name: 'text', label: 'Letter', type: 'textarea', rows: 8, value: H.load(key), autofocus: true, placeholder: 'Dear future me...' },
+        { name: 'written', label: 'Written', type: 'date', value: today },
+        { name: 'when', label: 'Arrives', type: 'chips', options: chips.map(function (c) { return [c[0], c[1]]; }), value: '1y' },
+        { name: 'arrives', label: 'Date', type: 'date', value: '', show: function (s) { return s.when === 'pick'; } }
+      ],
+      note: function (s) { var c = chips.filter(function (x) { return x[0] === s.when; })[0]; var d = s.when === 'pick' ? s.arrives : c && c[2]; return d ? H.pick('Opens in the morning of ' + H.fmtLong(d) + '.', 'Откроется утром ' + H.fmtLong(d) + '.', H.lang() === 'kz' ? H.kzDate(d, 'loc') + ' таңертең ашылады.' : '') : ''; },
+      submitLabel: 'Seal the letter',
+      bind: function (form) { form.elements.text.addEventListener('input', function () { H.store(key, form.elements.text.value); }); },
+      submit: function (s) {
+        var c = chips.filter(function (x) { return x[0] === s.when; })[0];
+        var arrives = s.when === 'pick' ? s.arrives : c[2];
+        H.store(key, s.text);
+        return H.call('writeLetter', s.written, arrives, s.text).then(function () { H.store(key, null); H.toast(H.pick('Sealed until ' + H.fmtLong(arrives), 'Запечатано до ' + H.fmtLong(arrives), H.lang() === 'kz' ? H.kzDate(arrives, 'dat') + ' дейін мөрленген' : '')); H.invalidate('inner'); H.refresh(); });
+      }
+    });
+  };
+  // Gratitude: the list changes on screen at once, the sheet is written in the background.
+  function gList() { return S.cache['priv:gratitude']; }
+  function gDone() { H.invalidate('inner'); H.render(); }
+  H.gratitudeForm = function (g) {
+    H.form({ title: 'Gratitude', fields: [{ name: 'text', label: 'Text', type: 'textarea', rows: 4, autofocus: true, value: g ? g.text : '', placeholder: 'За то, что...' }],
+      submit: function (s) {
+        var text = String(s.text || '');
+        if (!text.trim()) throw new Error('Text is empty.');
+        var list = gList();
+        if (g) {
+          var old = g.text; g.text = text; gDone();
+          H.call('saveGratitude', g.row, old, text).then(function () { H.toast('Saved'); }, function (e) { g.text = old; gDone(); H.toast('Not saved: ' + e.message); });
+          return Promise.resolve();
+        }
+        var top = list && list[0], tmp = { row: H.tmpRow(), no: top ? (Number(top.no) || 0) + 1 : '', text: text, pending: true };
+        if (list) list.unshift(tmp);
+        gDone();
+        H.call('addGratitude', text).then(function (r) { tmp.row = r.row; tmp.no = r.no; tmp.pending = false; gDone(); H.toast('Saved'); },
+          function (e) { if (list) list.splice(list.indexOf(tmp), 1); gDone(); H.toast('Not saved: ' + e.message); });
+        return Promise.resolve();
+      },
+      del: g ? function () {
+        var list = gList(), i = list ? list.indexOf(g) : -1;
+        if (i >= 0) list.splice(i, 1);
+        gDone();
+        H.call('deleteGratitude', g.row, g.text).then(function () { H.toast('Deleted'); list && list.forEach(function (x) { if (x.row > g.row) x.row--; }); },
+          function (e) { if (list && i >= 0) list.splice(i, 0, g); gDone(); H.toast('Not deleted: ' + e.message); });
+        return Promise.resolve();
+      } : null });
+  };
+  H.manifestForm = function () {
+    H.form({ title: 'Manifestation', fields: [{ name: 'date', label: 'Written', type: 'date', value: H.today() }, { name: 'text', label: 'Text', type: 'textarea', rows: 4, autofocus: true }],
+      submit: function (s) {
+        if (!String(s.text || '').trim()) throw new Error('Text is empty.');
+        return H.save('addManifestation', [s.date, s.text], { refresh: ['inner', 'manifest'], patch: function () { H.patch('manifest', function (L) { L.unshift({ row: H.tmpRow(), written: s.date || H.today(), text: s.text }); }); H.patch('inner', function (d) { d.manifestations++; }); } });
+      } });
+  };
+
+
+  // ---------- main ----------
+  function mainView(d) {
+    var write = '<section class="write-grid">' +
+      '<button type="button" class="tile big" data-act="write-diary">' + H.icon('pen') + '<span class="t2">Write diary</span><span class="small">' + (d.diary.today ? 'Written today' : 'Today · not written yet') + '</span></button>' +
+      '<button type="button" class="tile big" data-act="write-dream">' + H.icon('moon') + '<span class="t2">Write dream</span><span class="small">' + (d.dreams.last ? 'Last one ' + H.fmtDate(d.dreams.last) : '') + '</span></button></section>';
+    var link = function (sub, icon, color, name, subline, count) {
+      return '<button type="button" class="nav-row plain" data-go="inner" data-sub="' + sub + '"><span class="sq-ico" style="background:' + color + '">' + H.icon(icon, 'sm') + '</span>' +
+        '<span class="grow"><span class="t3">' + esc(name) + '</span><span class="small">' + esc(subline) + '</span></span><span class="small">' + esc(count) + '</span>' + H.icon('next', 'sm chev') + '</button>';
+    };
+    var journal = H.sec('Journal', '', link('diary', 'book', 'var(--blue)', 'Diary', d.diary.last ? 'Last entry ' + H.fmtDate(d.diary.last, true) : '', d.diary.count) +
+      link('dreams', 'moon', 'var(--indigo)', 'Dreams', d.dreams.last ? 'Last ' + H.fmtDate(d.dreams.last, true) : '', d.dreams.count));
+    var soul = H.sec('Soul', '', link('gratitude', 'heart', 'var(--pink)', 'Gratitude', '', d.gratitude.count) +
+      link('prayers', 'pray', 'var(--green)', 'Prayers', '', d.prayers) +
+      link('manifest', 'sparkle', 'var(--orange)', 'Manifestations', '', d.manifestations));
+    var L = d.letters;
+    var letters = H.sec('Letters to future', '<button type="button" class="link" data-act="write-letter">Write a letter</button>',
+      L.sealed.map(function (l) {
+        return '<div class="item">' + '<span class="env">' + H.icon('mail') + '</span><div class="grow"><div class="t3">Letter from ' + esc(H.fmtDate(l.written, true)) + '</div><div class="small">' + esc(H.pick('Sealed · opens ' + H.fmtDate(l.arrives, true), 'Запечатано · откроется ' + H.fmtDate(l.arrives, true), H.lang() === 'kz' ? 'Мөрленген · ' + H.kzDate(l.arrives, 'loc') + ' ашылады' : '')) + ', ' + H.inDays(l.days) + '</div></div></div>';
+      }).join('') +
+      (L.arrived.length ? '<div class="group-h">' + H.pick('Arrived', 'Пришло', 'Келді') + ' · ' + L.arrived.length + '</div>' + L.arrived.map(function (l) {
+        var open = st.letterOpen[l.row];
+        return '<div class="letter"><div class="item"><span class="env muted">' + H.icon('mailOpen') + '</span><div class="grow"><div class="t3">Letter from ' + esc(H.fmtLong(l.written)) + '</div><div class="small">' + esc(H.pick('Arrived ' + H.fmtLong(l.arrives), 'Пришло ' + H.fmtLong(l.arrives), H.lang() === 'kz' ? H.kzDate(l.arrives, 'loc') + ' келді' : '')) + '</div></div>' +
+          '<button type="button" class="btn btn-dark sm" data-act="read-letter" data-row="' + l.row + '">' + (open ? 'Hide' : H.T('Read', 'letter')) + '</button></div>' +
+          (open ? '<p class="entry letter-text">' + esc(open) + '</p>' : '') + '</div>';
+      }).join('') : '') + (!L.sealed.length && !L.arrived.length ? H.empty('No letters') : ''));
+    return (H.wide() ? '' : write) + H.cols([journal, soul, letters], 'abw', 'even');
+  }
+
+  // ---------- journal browse (code) ----------
+  function journalView(kind) {
+    var label = kind === 'diary' ? 'Diary' : 'Dreams';
+    var head = H.head(label, lockBadge(), ['inner', 'Inner']);
+    if (!H.unlocked()) return head + '<div class="locked-box">' + H.icon('lock') + '<p>Reading needs the code.</p><button type="button" class="btn btn-accent" data-act="unlock-now">Enter code</button></div>';
+    var ik = 'priv:jidx:' + kind;
+    var idx = S.cache[ik];
+    if (!idx) { if (!S.loading[ik]) H.data(ik, 'getJournalIndex', [S.token, kind]).then(H.refresh, function (e) { H.toast(e.message); H.clearToken(); H.refresh(); }); return head + H.loadingView(ik); }
+    var years = Object.keys(idx).sort().reverse();
+    if (!st.jYear || !idx[st.jYear]) st.jYear = years[0];
+    var months = idx[st.jYear] ? Object.keys(idx[st.jYear]).sort().reverse() : [];
+    if (!st.jMonth || !idx[st.jYear][st.jMonth]) st.jMonth = months[0];
+    var search = '<form class="searchbox" data-form="jsearch" role="search">' + H.icon('search', 'sm') + '<label class="sr" for="j-q">Search</label><input id="j-q" type="search" value="' + esc(st.q) + '" placeholder="Search ' + label.toLowerCase() + '"></form>';
+    var body;
+    if (st.results) {
+      body = '<div class="row-between"><span class="small">' + st.results.length + ' found' + '</span><button type="button" class="link" data-act="jsearch-clear">Clear</button></div>' +
+        st.results.map(function (e, i) { return '<button type="button" class="entry-card plain edit-entry" data-act="edit-entry" data-src="r" data-i="' + i + '"><div class="small">' + esc(H.fmtLong(e.date)) + '</div><p class="entry">' + highlight(e.text, st.q) + '</p></button>'; }).join('');
+    } else {
+      var yearChips = '<div class="chips scroll-x">' + years.map(function (y) { return '<button type="button" class="chip" data-act="jyear" data-v="' + y + '" aria-pressed="' + (y === st.jYear) + '">' + y + '</button>'; }).join('') + '</div>';
+      var monthChips = '<div class="chips scroll-x">' + months.map(function (m) { return '<button type="button" class="chip" data-act="jmonth" data-v="' + m + '" aria-pressed="' + (m === st.jMonth) + '">' + H.MON[Number(m) - 1] + ' · ' + idx[st.jYear][m] + '</button>'; }).join('') + '</div>';
+      var mk = 'priv:jm:' + kind + ':' + st.jYear + '-' + st.jMonth;
+      var entries = S.cache[mk];
+      if (!entries && !S.loading[mk]) H.data(mk, 'getJournalMonth', [S.token, kind, st.jYear + '-' + st.jMonth]).then(H.refresh, function (e) { H.toast(e.message); H.clearToken(); H.refresh(); });
+      body = yearChips + monthChips + (entries ? entries.map(function (e, i) { return '<button type="button" class="entry-card plain edit-entry" data-act="edit-entry" data-src="m" data-i="' + i + '"><div class="small">' + esc(H.wd(e.date) + ', ' + H.fmtLong(e.date)) + '</div><p class="entry">' + esc(e.text) + '</p></button>'; }).join('') : H.loadingView(mk));
+    }
+    return head + '<div class="reading">' + search + body + '</div>';
+  }
+  function highlight(text, q) {
+    var t = esc(text); if (!q) return t;
+    var i = text.toLowerCase().indexOf(q.toLowerCase());
+    if (i < 0) return t;
+    var start = Math.max(0, i - 300), end = Math.min(text.length, i + q.length + 600);
+    return (start ? '… ' : '') + esc(text.slice(start, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length, end)) + (end < text.length ? ' …' : '');
+  }
+  H.forms.jsearch = function (form) {
+    st.q = form.querySelector('input').value.trim();
+    if (st.q.length < 2) { st.results = null; return H.render(); }
+    H.priv('searchJournal', S.sub === 'dreams' ? 'dreams' : 'diary', st.q).then(function (r) { st.results = r; H.render(); }, function (e) { H.toast(e.message); });
+  };
+  H.act('jsearch-clear', function () { st.q = ''; st.results = null; H.render(); });
+  H.act('jyear', function (el) { st.jYear = el.getAttribute('data-v'); st.jMonth = null; H.render(); });
+  H.act('jmonth', function (el) { st.jMonth = el.getAttribute('data-v'); H.render(); });
+
+  // search: optional (item) -> text; shows a search box that filters the list as you type
+  function privList(title, key, fn, row, addAct, search) {
+    var head = H.head(title, lockBadge(), ['inner', 'Inner']);
+    var add = addAct ? '<button type="button" class="btn btn-accent block-btn" data-act="' + addAct + '">' + H.icon('plus', 'sm') + 'Add</button>' : '';
+    if (!H.unlocked()) return head + add + '<div class="locked-box">' + H.icon('lock') + '<p>Reading needs the code.</p><button type="button" class="btn btn-accent" data-act="unlock-now">Enter code</button></div>';
+    var list = S.cache[key];
+    if (!list && !S.loading[key]) H.data(key, fn, [S.token]).then(H.refresh, function (e) { H.toast(e.message); H.clearToken(); H.refresh(); });
+    var q = search ? (st.lq || '') : '', shown = list;
+    if (list && q) shown = list.filter(function (x) { return search(x).toLowerCase().indexOf(q.toLowerCase()) >= 0; });
+    var box = search && list && list.length ? '<form class="searchbox g-search" data-form="lq" role="search">' + H.icon('search', 'sm') + '<label class="sr" for="lq">Search</label><input id="lq" type="search" value="' + esc(q) + '" placeholder="Search"></form>' +
+      (q ? '<div class="small sub-title">' + shown.length + ' of ' + list.length + '</div>' : '') : '';
+    return head + add + box + '<div class="reading">' + (list ? (shown.length ? shown.map(function (x) { return row(x, q); }).join('') : H.empty(q ? 'Nothing found' : 'Empty')) : H.loadingView(key)) + '</div>';
+  }
+  function mark(text, q) {
+    if (!q) return esc(text);
+    var i = text.toLowerCase().indexOf(q.toLowerCase());
+    return i < 0 ? esc(text) : esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+  }
+  H.forms.lq = function (form) { st.lq = form.querySelector('input').value.trim(); H.render(); };
+  document.addEventListener('input', function (e) { if (e.target.id === 'lq') { st.lq = e.target.value; clearTimeout(st.lqt); st.lqt = setTimeout(function () { var pos = e.target.selectionStart; H.render(); var i = H.$('lq'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }, 250); } });
+
+  H.screens.inner = {
+    view: function () {
+      var sub = S.sub;
+      if (sub === 'diary' || sub === 'dreams') return journalView(sub);
+      if (sub === 'gratitude') return privList('Gratitude', 'priv:gratitude', 'getGratitude', function (g, q) {
+        return '<button type="button" class="item plain" data-act="edit-gratitude" data-row="' + g.row + '"' + (g.pending ? ' disabled' : '') + '><span class="num-badge">' + esc(g.no) + '</span><p class="entry grow">' + mark(g.text, q) + '</p></button>';
+      }, 'add-gratitude', function (g) { return String(g.text || '') + ' ' + g.no; });
+      if (sub === 'prayers') {
+        var pr = H.wait('prayers', 'getPrayers');
+        var head = H.head('Prayers', '', ['inner', 'Inner']);
+        if (!pr) return head + H.loadingView('prayers');
+        return head + '<link href="https://fonts.googleapis.com/css2?family=Amiri&display=swap" rel="stylesheet"><div class="reading">' + pr.map(function (p) {
+          return '<article class="card prayer"><h2 class="t2">' + esc(p.title) + '</h2>' + (p.arabic ? '<p class="arabic" dir="rtl" lang="ar">' + esc(p.arabic) + '</p>' : '') +
+            (p.reading ? '<h3 class="small strong">Reading</h3><p class="entry">' + esc(p.reading) + '</p>' : '') + (p.text ? '<h3 class="small strong">Meaning</h3><p class="entry">' + esc(p.text) + '</p>' : '') +
+            (p.note ? '<p class="small">' + esc(p.note) + '</p>' : '') + '</article>';
+        }).join('') + '</div>';
+      }
+      if (sub === 'manifest') {
+        var ms = H.wait('manifest', 'getManifestations');
+        var h2 = H.head('Manifestations', '<button type="button" class="link" data-act="add-manifest">Add</button>', ['inner', 'Inner']);
+        if (!ms) return h2 + H.loadingView('manifest');
+        return h2 + '<div class="reading">' + (ms.length ? ms.map(function (m) { return '<button type="button" class="entry-card plain" data-act="edit-manifest" data-row="' + m.row + '"><div class="small">' + esc(H.fmtLong(m.written)) + '</div><p class="entry">' + esc(m.text) + '</p></button>'; }).join('') : H.empty('No manifestations yet')) + '</div>';
+      }
+      var d = H.wait('inner', 'getInner');
+      var head0 = H.wide() ? H.bar('<h1 class="screen-title">Inner</h1>' + lockBadge(), '<button type="button" class="btn btn-quiet" data-act="write-dream">' + H.icon('moon', 'sm') + 'Write dream</button><button type="button" class="btn btn-accent" data-act="write-diary">' + H.icon('pen', 'sm') + 'Write diary</button>') : '<header class="screen-head"><div class="row-between"><h1 class="screen-title">Inner</h1><span class="row-gap">' + lockBadge() +
+        '<button type="button" class="icon-btn" data-go="settings" aria-label="Settings">' + H.icon('settings') + '</button>' + H.refreshBtn() + '</span></div></header>';
+      if (!d) return head0 + H.loadingView('inner');
+      return head0 + mainView(d);
+    }
+  };
+  // Prayers opened: the Prayer habit is marked on the server; refresh Home later.
+  H.screens.inner.after = function () { if (S.sub === 'prayers' && S.cache.prayers && !S.prayerMarked) { S.prayerMarked = true; H.invalidate('home'); } };
+
+  H.act('write-diary', function () { H.journalForm('diary'); });
+  H.act('write-dream', function () { H.journalForm('dream'); });
+  // Edit a diary entry or a dream (from a month or from search results)
+  H.act('edit-entry', function (el) {
+    var kind = S.sub === 'dreams' ? 'dreams' : 'diary', i = Number(el.getAttribute('data-i'));
+    var mk = 'priv:jm:' + kind + ':' + st.jYear + '-' + st.jMonth;
+    var e = el.getAttribute('data-src') === 'r' ? (st.results || [])[i] : (S.cache[mk] || [])[i];
+    if (!e) return;
+    H.form({
+      title: kind === 'dreams' ? 'Dream' : 'Diary',
+      fields: [{ name: 'date', label: 'Date', type: 'date', value: e.date }, { name: 'text', label: 'Text', type: 'textarea', rows: 14, value: e.text }],
+      submit: function (s) {
+        if (!String(s.text || '').trim()) throw new Error('Text is empty.');
+        if (s.text === e.text && s.date === e.date) return;
+        var orig = e.text, origDate = e.date;
+        var p = H.priv('saveJournalEntry', kind, e.row, orig, s.date, s.text);
+        e.text = s.text; e.date = s.date;
+        if (s.date.slice(0, 7) !== origDate.slice(0, 7)) Object.keys(S.cache).forEach(function (k) { if (k.indexOf('priv:jm:' + kind + ':') === 0 || k === 'priv:jidx:' + kind) delete S.cache[k]; });
+        H.render();
+        return p.then(function () { H.toast('Saved'); H.invalidate('home'); }, function (x) {
+          e.text = orig; e.date = origDate; Object.keys(S.cache).forEach(function (k) { if (k.indexOf('priv:jm:' + kind + ':') === 0) delete S.cache[k]; }); H.render(); throw x;
+        });
+      }
+    });
+  });
+  H.act('write-letter', function () { H.letterForm(); });
+  H.act('add-gratitude', function () { H.gratitudeForm(); });
+  H.act('edit-gratitude', function (el) {
+    var row = Number(el.getAttribute('data-row')), g = (gList() || []).filter(function (x) { return x.row === row; })[0];
+    if (g) H.gratitudeForm(g);
+  });
+  H.act('add-manifest', function () { H.manifestForm(); });
+  H.act('edit-manifest', function (el) {
+    var row = Number(el.getAttribute('data-row')), m = S.cache.manifest.filter(function (x) { return x.row === row; })[0];
+    H.form({ title: 'Manifestation', fields: [{ name: 'date', label: 'Written', type: 'date', value: m.written }, { name: 'text', label: 'Text', type: 'textarea', rows: 6, value: m.text }],
+      submit: function (s) {
+        if (!String(s.text || '').trim()) throw new Error('Text is empty.');
+        return H.save('saveManifestation', [{ row: m.row, origText: m.text, date: s.date, text: s.text }], { refresh: ['manifest', 'inner'], patch: function () { H.patch('manifest', function (L) { L.forEach(function (x) { if (x.row === m.row) { x.text = s.text; x.written = s.date; } }); }); } });
+      },
+      del: function () { return H.save('deleteRow', ['Manifestations', m.row, m.text], { ok: 'Deleted', refresh: ['manifest', 'inner'], patch: function () { H.patch('manifest', function (L) { var i = L.indexOf(m); if (i >= 0) L.splice(i, 1); }); H.patch('inner', function (d) { d.manifestations--; }); } }); } });
+  });
+  H.act('read-letter', function (el) {
+    var row = el.getAttribute('data-row');
+    if (st.letterOpen[row]) { delete st.letterOpen[row]; return H.render(); }
+    H.withCode(function () {
+      H.priv('readLetter', row).then(function (r) { st.letterOpen[row] = r.text; H.render(); }, function (e) { H.toast(e.message); });
+    });
+  });
+  H.lockHooks.push(function () { st.letterOpen = {}; st.results = null; });
+})();
+</script>

@@ -1,0 +1,223 @@
+<script>
+// hwl - one day's list (Home and the Plan calendar): events, then study, then tasks, then habits.
+(function () {
+  'use strict';
+  var S = H.S, esc = H.esc;
+
+  // where the day object lives: src "home" -> S.cache.home.days, "cal:YYYY-MM" -> S.cache[src].days
+  function dayOf(src, ymd) {
+    var c = src === 'home' ? S.cache.home : S.cache[src];
+    return c && c.days && c.days[ymd];
+  }
+  H.dayOf = dayOf;
+
+  function scheduleText(s) {
+    if (!s || s === 'daily') return 'Every day';
+    var m = s.match(/^every:(\d+):d$/); if (m) return 'Every ' + m[1] + ' days';
+    m = s.match(/^weekly:(.+)$/); if (m) return m[1].split(',').map(function (x) { return x.charAt(0) + x.slice(1).toLowerCase(); }).join(', ');
+    m = s.match(/^monthly:(.+)$/); if (m) return 'Monthly on ' + (m[1] === 'last' ? 'the last day' : 'day ' + m[1]);
+    return s;
+  }
+  H.scheduleText = scheduleText;
+
+  function attrs(src, ymd, id, extra) { return 'data-src="' + src + '" data-day="' + ymd + '" data-id="' + id + '"' + (extra || ''); }
+
+  function habitRow(h, ymd, src) {
+    var circles = '';
+    for (var i = 0; i < h.times; i++) {
+      var on = h.count > i;
+      circles += h.future
+        ? '<span class="tick ro' + (on ? ' on' : '') + '" style="' + (on ? 'background:' + h.color + ';border-color:' + h.color : '') + '" aria-hidden="true">' + H.icon('check') + '</span>'
+        : H.tick(on, 'd-habit', attrs(src, ymd, h.id, ' data-i="' + i + '" data-color="' + h.color + '"'), h.name + (h.times > 1 ? ' ' + (i + 1) : ''), h.color, 'h:' + src + ':' + ymd + ':' + h.id + ':' + i);
+    }
+    var sub = scheduleText(h.schedule);
+    return '<div class="item"><span class="ticks">' + circles + '</span><div class="grow"><div class="t' + (h.count >= h.times ? ' done-text' : '') + '"><span data-notr>' + esc(h.name) + '</span></div><div class="s">' + esc(sub) + '</div></div>' +
+      '<span class="kind" style="color:' + h.color + '" title="Habit">' + H.icon('track', 'sm') + '</span></div>';
+  }
+  H.habitRow = habitRow;
+  function taskRow(t, ymd, src, kind) {
+    return '<div class="item">' + H.tick(t.done, kind === 'study' ? 'd-assign' : 'd-task', attrs(src, ymd, t.id), t.title, null, 't:' + src + ':' + ymd + ':' + t.id) +
+      '<button type="button" class="grow plain" data-act="' + (kind === 'study' ? 'd-edit-assign' : 'd-edit-task') + '" ' + attrs(src, ymd, t.id) + '>' +
+      '<div class="t' + (t.done ? ' done-text' : '') + '">' + esc(t.title) + '</div><div class="s' + (t.late && !t.done ? ' late' : '') + '">' + esc(t.sub + (t.repeat ? ' · repeats' : '')) + '</div></button>' +
+      '<span class="kind" style="color:' + (kind === 'study' ? 'var(--orange)' : (t.color || 'var(--text2)')) + '" title="' + (kind === 'study' ? 'Study' : 'Task') + '">' + H.icon(kind === 'study' ? 'study' : 'list', 'sm') + '</span></div>';
+  }
+  function eventRow(e, ymd, src) {
+    return '<button type="button" class="item plain ev-row" data-act="d-edit-event" ' + attrs(src, ymd, e.id) + '><span class="ev-tm">' + esc(e.start || 'All day') + '</span><span class="grow"><span class="t">' + esc(e.title) + '</span>' +
+      '<span class="s">' + esc([e.end ? 'until ' + e.end : '', e.place].filter(Boolean).join(' · ') || 'Event') + '</span></span><span class="kind" style="color:var(--blue)" title="Event">' + H.icon('plan', 'sm') + '</span></button>';
+  }
+
+  // Home: one list in order events, study, tasks, habits. filter: all | events | tasks (tasks = study + tasks + habits)
+  function parts(day) {
+    return { study: day.study || day.tasks.filter(function (t) { return t.kind === 'assignment'; }), tasks: day.tasks.filter(function (t) { return t.kind !== 'assignment'; }) };
+  }
+  H.dayList = function (day, ymd, src, filter) {
+    var p = parts(day), html = '';
+    if (filter !== 'tasks') html += day.events.map(function (e) { return eventRow(e, ymd, src); }).join('');
+    if (filter !== 'events') {
+      html += p.study.map(function (t) { return taskRow(t, ymd, src, 'study'); }).join('');
+      html += p.tasks.map(function (t) { return taskRow(t, ymd, src, 'task'); }).join('');
+      html += day.habits.map(function (h) { return habitRow(h, ymd, src); }).join('');
+    }
+    html = html || H.empty(filter === 'events' ? 'No events' : filter === 'tasks' ? 'No tasks' : 'Nothing planned');
+    if (filter === 'events') html += '<button type="button" class="add-row" data-act="d-add-event" data-day="' + ymd + '">' + H.icon('plus', 'sm') + 'Event</button>';
+    if (filter === 'tasks') html += '<button type="button" class="add-row" data-act="d-add-task" data-day="' + ymd + '">' + H.icon('plus', 'sm') + 'Task</button>';
+    return html;
+  };
+  H.act('d-add-event', function (el) { H.eventForm(null, el.getAttribute('data-day')); });
+  H.act('d-add-task', function (el) { H.taskForm(null, { due: el.getAttribute('data-day') }); });
+  // Plan calendar: each kind in its own section with its own add button
+  H.daySections = function (day, ymd, src) {
+    var p = parts(day);
+    var sec = function (title, add, body, empty) {
+      return '<div class="day-sec"><div class="row-between"><div class="list-h">' + title + '</div>' + (add ? '<button type="button" class="chip sm" data-act="' + add + '">' + H.icon('plus', 'xs') + 'Add</button>' : '') + '</div>' + (body || '<div class="empty sm">' + empty + '</div>') + '</div>';
+    };
+    // habits stand inside Tasks (they keep their own page in Track)
+    return sec('Events', 'cal-add-event', day.events.map(function (e) { return eventRow(e, ymd, src); }).join(''), 'No events') +
+      (p.study.length ? sec('Study', '', p.study.map(function (t) { return taskRow(t, ymd, src, 'study'); }).join('')) : '') +
+      sec('Tasks', 'cal-add-task', p.tasks.map(function (t) { return taskRow(t, ymd, src, 'task'); }).join('') + day.habits.map(function (h) { return habitRow(h, ymd, src); }).join(''), 'No tasks');
+  };
+  H.dayPct = function (day) {
+    var hs = (day.habits || []).filter(function (h) { return !h.future && (!h.optional || h.count >= h.times); }); if (!hs.length) return null;
+    return Math.round(hs.filter(function (h) { return h.count >= h.times; }).length / hs.length * 100);
+  };
+
+  // after any change: refresh Home and the calendar quietly (only when no other tick is still saving:
+  // the last one to finish does it, so an older answer never undoes a newer tick)
+  function refreshAll(src) {
+    H.invalidate('plan', 'study', 'track:' + H.today().slice(0, 7));
+    Object.keys(S.cache).forEach(function (k) { if (k.indexOf('track:') === 0) S.fresh[k] = false; });
+    if (S.pending) return;
+    H.data('home', 'getBootstrap', [], true).then(function () { if (S.screen === 'home') H.refresh(); }, function () {});
+    Object.keys(S.cache).forEach(function (k) {
+      if (k.indexOf('cal:') === 0) { var ym = k.slice(4); H.data(k, 'getCalendar', [ym], true).then(function () { if (S.screen === 'plan') H.refresh(); }, function () {}); }
+    });
+    if (S.screen !== 'home') H.render();
+  }
+  H.refreshDays = refreshAll;
+
+  function pctOf(a, b) { return b ? Math.round(a / b * 100) : null; }
+
+  // ---------- one habit ticked: change every screen at once (day lists, Track month, Home rings) ----------
+  // count = new number of ticks for that day
+  H.habitSet = function (id, ymd, count) {
+    // counted = the day is in the stats; flex = an every-N habit (gym) whose day counts only because of the tick
+    var was = null, now = null, counted = false, flex = false;
+    H.patch(/^(home|cal:\d{4}-\d{2})$/, function (c) {
+      var day = c.days && c.days[ymd]; if (!day) return;
+      day.habits.forEach(function (q) {
+        if (q.id !== id) return;
+        if (was === null) was = q.count >= q.times;
+        q.count = Math.min(count, q.times); now = q.count >= q.times;
+        if (q.optional) flex = true; else counted = true;
+      });
+    });
+    H.patch('track:' + ymd.slice(0, 7), function (d) {
+      var h = d.habits.filter(function (q) { return q.id === id; })[0]; if (!h) return;
+      var x = h.days.filter(function (y) { return y.d === ymd; })[0]; if (!x) return;
+      var w = x.s === 'done', n = count >= h.times, every = /^every:/.test(h.schedule);
+      if (was === null) { was = w; now = n; }
+      var f = every && (!x.p || x.o);
+      if (f) flex = true; else if (x.p) counted = true;
+      if (w === n) return;
+      var dl = n ? 1 : -1, dp = 0, i = Number(ymd.slice(8)) - 1;
+      if (f) { dp = dl; if (n) { x.p = 1; x.o = 1; } else { delete x.p; delete x.o; } }
+      else if (!x.p) dl = 0;
+      x.s = n ? 'done' : (x.p ? 'missed' : (ymd > d.today ? 'future' : 'off'));
+      if (typeof h.done !== 'number' || (!dl && !dp)) return;
+      h.done += dl; h.planned += dp; h.pct = pctOf(h.done, h.planned);
+      d.done += dl; d.planned += dp; d.pct = pctOf(d.done, d.planned);
+      if (d.sd && i < d.sd.length) { d.sd[i] += dl; d.sp[i] += dp; d.series[i] = pctOf(d.sd[i], d.sp[i]); }
+    });
+    if (was === null || was === now) return;
+    var dl = now ? 1 : -1;
+    H.patch('home', function (c) {
+      var m = c.month; if (!m || ymd.slice(0, 7) !== c.today.slice(0, 7) || ymd > c.today) return;
+      if (m.gymId === id) m.gymVisits = Math.max(0, m.gymVisits + dl);
+      if (typeof m.habitsDone !== 'number' || !(counted || flex)) return;
+      if (flex && !counted) m.habitsPlanned += dl;
+      m.habitsDone += dl; m.habitsPct = pctOf(m.habitsDone, m.habitsPlanned);
+      m.habitsDelta = m.habitsPct != null && m.prevHabitsPct != null ? m.habitsPct - m.prevHabitsPct : null;
+    });
+  };
+
+  // ---------- one task (or study task) ticked ----------
+  H.taskSet = function (id, done, kind, repeat) {
+    var today = H.today();
+    H.patch(/^(home|cal:\d{4}-\d{2})$/, function (c) {
+      Object.keys(c.days || {}).forEach(function (y) {
+        var day = c.days[y];
+        (day.tasks || []).concat(day.study || []).forEach(function (t) {
+          if (t.id !== id) return;
+          t.done = done;
+          if (done && t.late) { t.late = false; t.sub = String(t.sub || '').replace(/^Overdue · /, ''); }
+        });
+        // done: it stays only on its own day (an overdue copy on today goes away)
+        if (done) ['tasks', 'study'].forEach(function (k) {
+          if (day[k]) day[k] = day[k].filter(function (t) { return !(t.id === id && t.due && t.due !== y); });
+        });
+      });
+    });
+    H.patch('plan', function (d) {
+      if (kind === 'assignment') { (d.assignments || []).forEach(function (a) { if (a.id === id) a.status = done ? 'Done' : 'Open'; }); return; }
+      var t = (d.tasks || []).filter(function (x) { return x.id === id; })[0]; if (!t) return;
+      var was = String(t.status).toLowerCase() === 'done';
+      t.status = done ? 'Done' : 'Open'; t.doneDate = done ? today : '';
+      if (was === done || t.repeat) return;
+      (d.projects || []).forEach(function (p) { if (p.id === t.projectId && typeof p.done === 'number') { p.done += done ? 1 : -1; p.open = p.total - p.done; } });
+    });
+    if (kind === 'assignment' || repeat) return;
+    H.patch('home', function (c) {
+      var m = c.month; if (!m || !m.taskMonth || typeof m.tasksClosed !== 'number') return;
+      var e = m.taskMonth[id] || [0, 0], before = e[0] || e[1], closed = done ? 1 : 0, after = e[0] || closed;
+      m.tasksTotal += (after ? 1 : 0) - (before ? 1 : 0); m.tasksClosed += closed - e[1];
+      m.taskMonth[id] = [e[0], closed]; m.tasksPct = pctOf(m.tasksClosed, m.tasksTotal);
+    });
+  };
+
+  function tickInPlace(el, done) {
+    el.classList.toggle('on', done); el.setAttribute('aria-pressed', done);
+    var t = el.closest('.item').querySelector('.t'); if (t) t.classList.toggle('done-text', done);
+  }
+
+  function get(el) {
+    var src = el.getAttribute('data-src'), ymd = el.getAttribute('data-day'), id = el.getAttribute('data-id');
+    return { src: src, ymd: ymd, id: id, day: dayOf(src, ymd) };
+  }
+
+  // a tick changes all numbers at once, then saves; on error everything goes back
+  H.act('d-habit', function (el) {
+    var x = get(el); if (!x.day) return;
+    var h = x.day.habits.filter(function (y) { return y.id === x.id; })[0]; if (!h) return;
+    var i = Number(el.getAttribute('data-i')), prev = h.count, next = h.count > i ? i : i + 1;
+    H.habitSet(x.id, x.ymd, next); H.render();
+    H.call('setHabit', x.id, x.ymd, next).then(function () { refreshAll(x.src); }, function (e) {
+      H.habitSet(x.id, x.ymd, prev); H.render(); H.toast('Not saved: ' + e.message);
+    });
+  });
+  H.act('d-task', function (el) {
+    var x = get(el); if (!x.day) return;
+    var t = x.day.tasks.filter(function (y) { return y.id === x.id; })[0]; if (!t) return;
+    var done = !t.done;
+    // the tick animates first, then the lists and numbers change
+    tickInPlace(el, done); el.classList.remove('pop-on', 'pop-off'); void el.offsetWidth; el.classList.add(done ? 'pop-on' : 'pop-off'); el.disabled = true;
+    setTimeout(function () { H.taskSet(x.id, done, 'task', t.repeat); H.render(); }, 380);
+    H.call('toggleTask', x.id, done, x.ymd).then(function () { refreshAll(x.src); }, function (e) {
+      H.taskSet(x.id, !done, 'task', t.repeat); H.render(); H.toast('Not saved: ' + e.message);
+    });
+  });
+  H.act('d-assign', function (el) {
+    var x = get(el); if (!x.day) return;
+    var list = x.day.study || x.day.tasks;
+    var t = list.filter(function (y) { return y.id === x.id; })[0]; if (!t) return;
+    var done = !t.done;
+    tickInPlace(el, done); el.classList.remove('pop-on', 'pop-off'); void el.offsetWidth; el.classList.add(done ? 'pop-on' : 'pop-off'); el.disabled = true;
+    setTimeout(function () { H.taskSet(x.id, done, 'assignment'); H.render(); }, 380);
+    H.call('toggleAssignment', x.id, done).then(function () { refreshAll(x.src); }, function (e) {
+      H.taskSet(x.id, !done, 'assignment'); H.render(); H.toast('Not saved: ' + e.message);
+    });
+  });
+  H.act('d-edit-task', function (el) { var x = get(el); var t = x.day.tasks.filter(function (y) { return y.id === x.id; })[0]; if (t) H.taskForm(t); });
+  H.act('d-edit-event', function (el) { var x = get(el); var e = x.day.events.filter(function (y) { return y.id === x.id; })[0]; if (e) H.eventForm(e, null, x.ymd); });
+  H.act('d-edit-assign', function (el) { H.assignForm(el.getAttribute('data-id')); });
+})();
+</script>

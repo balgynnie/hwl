@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('styles'); ?>
+</head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Sections" id="side"></aside>
+  <main class="main" id="main"><div class="loading">Loading…</div></main>
+</div>
+<nav class="tabbar" aria-label="Main" id="tabbar"></nav>
+<div id="reader"></div>
+<div id="overlay"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<?!= include('app.js'); ?>
+<?!= include('i18n.js'); ?>
+<?!= include('day.js'); ?>
+<?!= include('home.js'); ?>
+<?!= include('plan.js'); ?>
+<?!= include('track.js'); ?>
+<?!= include('money.js'); ?>
+<?!= include('inner.js'); ?>
+<?!= include('speed.js'); ?>
+<?!= include('library.js'); ?>
+<?!= include('more.js'); ?>
+<script>H.boot();</script>
+</body>
+</html>

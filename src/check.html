@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<?!= include('styles'); ?>
+</head>
+<body>
+<main class="main">
+  <h1 class="screen-title">Check</h1>
+  <section class="card" id="out"><div class="small">Loading…</div></section>
+</main>
+<script>
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  google.script.run.withSuccessHandler(function (r) {
+    var rows = r.items.map(function (x) {
+      var same = x.rows === x.baseRows && x.hash === x.baseHash;
+      return '<div class="item"><div style="flex:1"><div class="t">' + esc(x.name) + '</div>' +
+        '<div class="s">' + x.rows + ' rows · ' + esc(x.hash) + (same ? '' : ' · baseline ' + x.baseRows + ' rows · ' + esc(x.baseHash)) + '</div></div>' +
+        '<span style="font-weight:600;color:' + (same ? 'var(--ok-text)' : 'var(--late-text)') + '">' + (same ? 'Same' : 'Changed') + '</span></div>';
+    }).join('');
+    var rep = r.repeat.map(function (x) { return '<div class="item"><div class="grow"><div class="t3">' + esc(x.rule) + ' after ' + esc(x.from) + '</div><div class="small">expected ' + esc(x.expected) + ', got ' + esc(x.got) + '</div></div><span class="strong" style="color:' + (x.ok ? 'var(--ok-text)' : 'var(--late-text)') + '">' + (x.ok ? 'OK' : 'Wrong') + '</span></div>'; }).join('');
+    document.getElementById('out').innerHTML = '<div class="small">Baseline ' + esc(r.baselineAt) + '</div>' + rows + '<h2 class="sec-title" style="margin-top:20px">Repeat rules</h2>' + rep;
+  }).withFailureHandler(function (e) {
+    document.getElementById('out').innerHTML = '<div class="small">' + esc(e.message) + '</div>';
+  }).getCheck();
+</script>
+</body>
+</html>

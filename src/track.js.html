@@ -1,0 +1,151 @@
+<script>
+// hwl - Track (habits month view, section 7.5)
+(function () {
+  'use strict';
+  var S = H.S, esc = H.esc;
+  var st = { ym: null, edit: false };
+
+  function ymShift(ym, n) { var p = ym.split('-').map(Number), m = p[1] + n, y = p[0]; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + ('0' + m).slice(-2); }
+  function key() { return 'track:' + st.ym; }
+
+  function chart(series) {
+    var pts = [], w = 320, h = 70, n = series.length;
+    series.forEach(function (v, i) { if (v != null) pts.push((n > 1 ? i / (n - 1) * w : 0).toFixed(1) + ',' + (h - 4 - v / 100 * (h - 8)).toFixed(1)); });
+    return '<svg class="line-chart" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Daily completion this month">' +
+      '<line x1="0" y1="' + (h - 1) + '" x2="' + w + '" y2="' + (h - 1) + '" stroke="var(--sep)"/>' +
+      (pts.length > 1 ? '<polyline data-k="tr-chart" data-pts="' + pts.join(' ') + '" points="' + pts.join(' ') + '" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>' : '') + '</svg>';
+  }
+
+  // Is a habit in the list of a day? Same rules as habitPlanned_ on the server; every:N is counted from its start (no visits yet).
+  function due(o, y) {
+    if ((o.starts && y < o.starts) || (o.ends && y > o.ends)) return null;
+    var s = o.schedule, m, p = y.split('-').map(Number);
+    if ((m = s.match(/^weekly:(.+)$/))) return m[1].split(',').indexOf(H.wdEN(y).toUpperCase()) >= 0 ? {} : null;
+    if ((m = s.match(/^monthly:(.+)$/))) { var dim = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate(); return p[2] === (m[1] === 'last' ? dim : Math.min(Number(m[1]), dim)) ? {} : null; }
+    if ((m = s.match(/^every:(\d+):d$/))) { var n = Number(m[1]), k = o.starts ? H.diff(o.starts, y) + 1 : 64; if (k < n) return null; return k > n && (k - n - 1) % n === 0 ? {} : { optional: true }; }
+    return {};
+  }
+  // Instant change of a habit in Track months and day lists; o = null deletes it.
+  function patchHabit(id, o) {
+    var known = !/^tmp/.test(id);
+    H.patch('track:', function (d) {
+      var x = d.habits.filter(function (q) { return q.id === id; })[0];
+      if (!o) { d.habits = d.habits.filter(function (q) { return q.id !== id; }); return; }
+      if (x) { Object.assign(x, o); return; }
+      var days = [], n = d.daysInMonth || 31;
+      for (var i = 1; i <= n; i++) { var y = d.ym + '-' + ('0' + i).slice(-2); var q = due(o, y); days.push(y > d.today ? { d: y, s: 'future' } : q && !q.optional ? { d: y, s: 'missed', p: 1 } : { d: y, s: 'off' }); }
+      var pl = days.filter(function (q) { return q.p; }).length;
+      d.habits.push(Object.assign({ id: id, active: true, auto: '', pct: pl ? 0 : null, planned: pl, done: 0, days: days, order: d.habits.length + 1 }, o));
+    });
+    H.patch(/^(home|cal:\d{4}-\d{2})$/, function (c) {
+      Object.keys(c.days || {}).forEach(function (y) {
+        var day = c.days[y];
+        if (!o) day.habits = day.habits.filter(function (q) { return q.id !== id; });
+        else {
+          var at = -1, was = null, show = due(o, y), every = /^every:/.test(o.schedule);
+          day.habits.forEach(function (q, i) { if (q.id === id) { at = i; was = q; } });
+          var h = Object.assign({ id: id, count: 0, auto: '' }, was, { name: o.name, color: o.color, times: o.times, schedule: o.schedule });
+          // an every-N habit that has visits keeps its place in the day until the sheet answers
+          if (was && (show || every || was.count > 0)) day.habits[at] = h;
+          else if (was) day.habits.splice(at, 1);
+          else if (show && !(every && known)) { if (show.optional) h.optional = true; if (y > (c.today || H.today())) h.future = true; day.habits.push(h); }
+        }
+      });
+    });
+  }
+  function habitForm(h, startsOn) {
+    h = h || {};
+    var sch = h.schedule || 'daily', kind = 'daily', days = '', n = 2, md = 1, m;
+    if ((m = sch.match(/^weekly:(.+)$/))) { kind = 'weekly'; days = m[1]; }
+    else if ((m = sch.match(/^every:(\d+):d$/))) { kind = 'every'; n = Number(m[1]); }
+    else if ((m = sch.match(/^monthly:(.+)$/))) { kind = 'monthly'; md = m[1]; }
+    H.form({
+      title: h.id ? 'Habit' : 'New habit',
+      fields: [
+        { name: 'name', label: 'Name', value: h.name || '', autofocus: !h.id },
+        { name: 'color', type: 'color', value: h.color || '#007AFF' },
+        { name: 'kind', label: 'Schedule', type: 'chips', options: [['daily', 'Every day'], ['weekly', 'Days of the week'], ['every', 'Every N days'], ['monthly', 'Monthly']], value: kind },
+        { name: 'days', label: 'Days', type: 'multi', options: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].map(function (w) { return [w, w.charAt(0) + w.slice(1).toLowerCase()]; }), value: days, show: function (s) { return s.kind === 'weekly'; } },
+        { name: 'n', label: 'Every how many days', type: 'number', value: n, show: function (s) { return s.kind === 'every'; } },
+        { name: 'md', label: 'Day of the month (or "last")', value: md, show: function (s) { return s.kind === 'monthly'; } },
+        { name: 'times', label: 'Times per day', type: 'number', value: h.times || 1 },
+        { name: 'starts', label: 'Starts', type: 'date', value: h.starts || startsOn || '' },
+        { name: 'ends', label: 'Ends', type: 'date', value: h.ends || '' }
+      ],
+      submit: function (s) {
+        var schedule = s.kind === 'weekly' ? 'weekly:' + (s.days || 'MON') : s.kind === 'every' ? 'every:' + Math.max(2, Number(s.n) || 2) + ':d' : s.kind === 'monthly' ? 'monthly:' + (String(s.md).toLowerCase() === 'last' ? 'last' : Math.min(31, Math.max(1, Number(s.md) || 1))) : 'daily';
+        if (!String(s.name || '').trim()) throw new Error('Name is empty.');
+        var o = { name: String(s.name).trim(), color: s.color, schedule: schedule, times: Math.max(1, Number(s.times) || 1), starts: s.starts || '', ends: s.ends || '' };
+        var id = h.id || H.tmpId();
+        return H.save('saveHabit', [{ id: h.id, name: s.name, color: s.color, schedule: schedule, times: s.times, auto: h.auto || '', starts: s.starts, ends: s.ends }], { refresh: [key()], patch: function () { patchHabit(id, o); } }).then(function () { H.refreshDays(); });
+      },
+      del: h.id ? function () { return H.save('deleteHabit', [h.id], { ok: 'Deleted', refresh: [key()], patch: function () { patchHabit(h.id, null); } }).then(function () { H.refreshDays(); }); } : null
+    });
+  }
+
+  H.screens.track = {
+    view: function () {
+      var today = H.today();
+      st.ym = st.ym || today.slice(0, 7);
+      var d = H.wait(key(), 'getTrack', [st.ym]);
+      var head = H.head('Track', '<button type="button" class="link" data-act="habits-edit">' + (st.edit ? 'Done' : 'Edit habits') + '</button>');
+      if (!d) return head + H.loadingView(key());
+      var wide = H.wide();
+      var p = d.ym.split('-');
+      var nav = '<div class="month-nav"><button type="button" class="round" data-act="track-month" data-v="-1" aria-label="Previous month">' + H.icon('back') + '</button>' +
+        '<div class="t2">' + H.MONTHS[Number(p[1]) - 1] + ' ' + p[0] + '</div>' +
+        '<button type="button" class="round" data-act="track-month" data-v="1" aria-label="Next month"' + (d.ym >= today.slice(0, 7) ? ' disabled' : '') + '>' + H.icon('next') + '</button></div>';
+      var summary = '<section class="card gray"><div class="row-between small"><span>' + H.MONTHS[Number(p[1]) - 1] + ' ' + p[0] + '</span>' +
+        (d.ym === today.slice(0, 7) ? '<span>day ' + Number(today.slice(8)) + ' of ' + d.daysInMonth + '</span>' : '') + '</div>' +
+        '<div class="kpi"><span class="num xl" data-k="tr-pct" data-fmt="#%"' + (d.pct == null ? '' : ' data-n="' + d.pct + '"') + '>' + (d.pct == null ? '–' : d.pct + '%') + '</span><span class="small">of planned habits done</span></div>' + chart(d.series) +
+        '<div class="row-between small"><span>1 ' + H.MON[Number(p[1]) - 1] + '</span><span>' + d.daysInMonth + ' ' + H.MON[Number(p[1]) - 1] + '</span></div></section>';
+      if (wide) {
+        head = H.head('Track', '<button type="button" class="link" data-act="habits-edit">' + (st.edit ? 'Done' : 'Edit habits') + '</button>', null, nav);
+        var lab = ''; for (var n = 1; n <= d.daysInMonth; n++) lab += '<span' + (d.ym + '-' + ('0' + n).slice(-2) === today ? ' class="now"' : '') + '>' + n + '</span>';
+        summary = st.edit ? '' : '<section class="tr-sum"><div><div class="num xl" data-k="tr-pct" data-fmt="#%"' + (d.pct == null ? '' : ' data-n="' + d.pct + '"') + '>' + (d.pct == null ? '–' : d.pct + '%') + '</div><div class="small">of planned habits done</div></div><div><div class="tr-line"><div style="margin-left:' + 50 / d.daysInMonth + '%;width:' + (d.series.length - 1) / d.daysInMonth * 100 + '%">' + chart(d.series) + '</div></div><div class="tr-days" style="grid-template-columns:repeat(' + d.daysInMonth + ',minmax(0,1fr))" aria-hidden="true">' + lab + '</div></div></section>';
+        nav = '';
+      }
+      var list;
+      if (st.edit) {
+        list = H.sec('Habits', '<button type="button" class="link" data-act="habit-new">New habit</button>', d.habits.map(function (h, i) {
+          return '<div class="item"><span class="dot lg" style="background:' + h.color + '"></span><button type="button" class="grow plain" data-act="habit-edit" data-id="' + h.id + '"><div class="t' + (h.active ? '' : ' done-text') + '"><span data-notr>' + esc(h.name) + '</span></div>' +
+            '<div class="s">' + esc(H.scheduleText(h.schedule) + (h.times > 1 ? ' · ' + h.times + ' times' : '') + (h.auto ? ' · automatic' : '') + (h.ends ? ' · ends ' + H.fmtDate(h.ends, true) : '')) + '</div></button>' +
+            '<button type="button" class="icon-btn" data-act="habit-move" data-i="' + i + '" data-v="-1" aria-label="Move up"' + (i === 0 ? ' disabled' : '') + '>' + H.icon('up') + '</button>' +
+            '<button type="button" class="icon-btn" data-act="habit-move" data-i="' + i + '" data-v="1" aria-label="Move down"' + (i === d.habits.length - 1 ? ' disabled' : '') + '>' + H.icon('down') + '</button></div>';
+        }).join(''));
+      } else {
+        list = H.sec('Habits this month', '', d.habits.filter(function (h) { return h.active && !(h.ends && h.ends < d.ym + '-01') && !(h.starts && h.starts > d.ym + '-31'); }).map(function (h) {
+          return '<div class="habit-row"><div class="row-between"><span class="hname"><span class="dot" style="background:' + h.color + '"></span><span data-notr>' + esc(h.name) + '</span><span class="small"> ' + esc(H.scheduleText(h.schedule)) + '</span></span><span class="strong" data-k="tr-h:' + h.id + '" data-fmt="#%"' + (h.pct == null ? '' : ' data-n="' + h.pct + '"') + '>' + (h.pct == null ? '–' : h.pct + '%') + '</span></div>' +
+            '<div class="squares" style="grid-template-columns:repeat(' + d.daysInMonth + ',minmax(0,1fr))">' + h.days.map(function (x) {
+              var style = x.s === 'done' ? 'background:' + h.color : '';
+              var label = H.fmtDate(x.d, false) + ': ' + (x.s === 'done' ? 'done' : x.s === 'missed' ? 'missed' : x.s === 'off' ? 'not planned' : 'future');
+              return x.s === 'future' ? '<span class="sq ' + x.s + '" style="' + style + '" title="' + label + '"></span>'
+                : '<button type="button" class="sq ' + x.s + '" style="' + style + '" data-k="sq:' + h.id + ':' + x.d + '" data-on="' + (x.s === 'done' ? 1 : 0) + '" data-act="sq" data-id="' + h.id + '" data-d="' + x.d + '" data-times="' + h.times + '" aria-label="' + esc(h.name + ', ' + label) + '"></button>';
+            }).join('') + '</div></div>';
+        }).join('') + '<div class="legend"><span><span class="sq done" style="background:var(--green)"></span>Done</span><span><span class="sq missed"></span>Missed</span><span><span class="sq off"></span>Not planned</span></div>');
+      }
+      return head + nav + H.cols([summary, list], 'aa');
+    }
+  };
+  H.act('track-month', function (el) { st.ym = ymShift(st.ym, Number(el.getAttribute('data-v'))); H.render(); });
+  H.act('habits-edit', function () { st.edit = !st.edit; H.render(); });
+  H.habitForm = habitForm;
+  H.act('habit-new', function () { habitForm(); });
+  H.act('habit-edit', function (el) { var id = el.getAttribute('data-id'); habitForm(S.cache[key()].habits.filter(function (h) { return h.id === id; })[0]); });
+  H.act('habit-move', function (el) {
+    var list = S.cache[key()].habits, i = Number(el.getAttribute('data-i')), j = i + Number(el.getAttribute('data-v'));
+    var t = list[i]; list[i] = list[j]; list[j] = t; H.render();
+    H.save('reorderHabits', [list.map(function (h) { return h.id; })], { refresh: ['home'] });
+  });
+  H.act('sq', function (el) {
+    var id = el.getAttribute('data-id'), d = el.getAttribute('data-d'), times = Number(el.getAttribute('data-times'));
+    var h = S.cache[key()].habits.filter(function (x) { return x.id === id; })[0];
+    var x = h.days.filter(function (y) { return y.d === d; })[0];
+    var was = x.s === 'done', next = was ? 0 : times;
+    H.habitSet(id, d, next); H.render();
+    H.call('setHabit', id, d, next).then(function () { H.refreshDays(); }, function (e) {
+      H.habitSet(id, d, was ? times : 0); H.render(); H.toast('Not saved: ' + e.message);
+    });
+  });
+})();
+</script>
