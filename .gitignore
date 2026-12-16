@@ -1,0 +1,9 @@
+# private data and local settings, never commit
+*.xlsx
+*.mmbak
+*.csv
+.clasp.json
+.clasprc.json
+archive/
+.claude/
+.DS_Store
